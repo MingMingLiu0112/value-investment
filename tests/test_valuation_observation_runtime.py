@@ -141,3 +141,9 @@ def test_post_auth_and_real_background_dispatch(tmp_path,monkeypatch):
     assert client.get(url+'/'+identity).json()['data']['status']=='SUCCESS'
     assert client.post(url,json=request()).json()['data']['task_id']==identity
     assert calls==[identity]
+
+
+def test_empty_startup_recovery_has_no_filesystem_side_effect(tmp_path):
+    service = ObservationTasks(tmp_path)
+    service.recover_interrupted()
+    assert not service.repo.root.exists()

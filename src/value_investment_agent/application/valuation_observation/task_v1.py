@@ -121,6 +121,10 @@ class ObservationTasks:
             return self.read(task_id)
 
     def recover_interrupted(self):
+        # An unused observation module must not mutate a read-only application.
+        # Tasks created after startup belong to the live runner, not recovery.
+        if not any((self.repo.root / 'tasks').glob('*/task.json')):
+            return
         try:
             with self.repo.lock('runner', timeout=0):
                 for path in (self.repo.root / 'tasks').glob('*/task.json'):
