@@ -493,7 +493,7 @@ export default function Board({
             {task.error_detail}
             {task.latest_published_snapshot_id &&
               task.latest_published_snapshot_id !== data?.snapshot_id &&
-              " · 已发现新发布结果，正在自动读取"}
+              " · 任务产生了中间快照；看板保留最近完整结果"}
           </p>
         )}
       </header>

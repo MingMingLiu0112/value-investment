@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -48,7 +49,17 @@ class ObservationRepository:
         temporary = path.with_name('.' + path.name + '-' + uuid4().hex)
         write_new_bytes(temporary, encoded(value))
         try:
-            os.replace(temporary, path)
+            delays = (0.025, 0.05, 0.1, 0.2)
+            for attempt in range(len(delays) + 1):
+                try:
+                    os.replace(temporary, path)
+                    break
+                except PermissionError as error:
+                    # Windows readers/AV can briefly deny atomic replacement.
+                    # Never retry other errors or suppress the exhausted failure.
+                    if getattr(error, 'winerror', None) not in {5, 32, 33} or attempt == len(delays):
+                        raise
+                    time.sleep(delays[attempt])
         finally:
             temporary.unlink(missing_ok=True)
 
