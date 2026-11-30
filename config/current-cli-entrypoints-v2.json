@@ -105,7 +105,8 @@
     "scripts/current/audit_research_funnel.py",
     "scripts/current/build_hotspot_structure_validation.py",
     "scripts/current/collect_public_evidence.py",
-    "scripts/current/refresh_sse_main_screening.py"
+    "scripts/current/refresh_sse_main_screening.py",
+    "scripts/current/build_valuation_observation.py"
   ],
   "INTERNAL_PRODUCT_HELPERS": [
     "scripts/current/refresh_current_price_conditions.py",
@@ -130,8 +131,8 @@
   ],
   "counts": {
     "product": 26,
-    "engineering": 68,
+    "engineering": 69,
     "internal_helpers": 19,
-    "total": 113
+    "total": 114
   }
 }

@@ -1,0 +1,214 @@
+"""Bounded public VO1 acquisition, deterministic domain calls, staged publication."""
+from datetime import datetime, timezone, timedelta, date
+from uuid import uuid4
+from copy import deepcopy
+import hashlib
+import subprocess
+from pathlib import Path
+from .read_model_v1 import config, INDEX_NAMES
+from .task_v1 import now
+from ...infrastructure.valuation_observation.providers_v1 import PublicProviders
+from ...infrastructure.valuation_observation.repository_v1 import digest
+from ...domain.valuation_observation.dividend_rank_v1 import rank_dividends
+
+
+def build_observation(tasks, task):
+    repo = tasks.repo
+    cfg = task.get('config_snapshot') or config(repo.project)
+    task_id = task['task_id']
+    base = repo.snapshot(task['base_snapshot_id']) if task['base_snapshot_id'] else None
+    if base:
+        cfg = base['config']
+    provider = PublicProviders(repo.project, allow_network=True,
+        request_budget=cfg['network_budget']['requests_per_batch_max'], cancelled=lambda:tasks.cancelled(task_id))
+    tasks.checkpoint(task_id, current_step='SOURCE_PREFLIGHT')
+    plan_path = 'tasks/' + task_id + '/plan.json'
+    package=Path(__file__).resolve().parents[2]
+    code_hashes={str(p.relative_to(package)):hashlib.sha256(p.read_bytes()).hexdigest()
+        for folder in ('application/valuation_observation','infrastructure/valuation_observation','domain/valuation_observation')
+        for p in (package/folder).glob('*.py')}
+    if repo.exists(plan_path):
+        plan = repo.read(plan_path)
+        if plan.get('code_hashes')!=code_hashes:
+            raise ValueError('WORKFLOW_CHANGED_NEW_TASK_REQUIRED')
+    else:
+        calendar = base['calendar'] if base else provider.calendar()
+        dates = calendar.get('dates', [])
+        local_now = datetime.fromisoformat(task['created_at']).astimezone(timezone(timedelta(hours=8)))
+        requested = task['as_of_trade_date']
+        completed = [d for d in dates if d < local_now.date().isoformat() or
+                     (d == local_now.date().isoformat() and local_now.hour >= 15)]
+        if requested and requested not in completed:
+            raise ValueError('TRADE_DATE_NOT_VERIFIED_COMPLETED')
+        day = requested or (max(completed) if completed else None)
+        plan = dict(config=cfg, config_sha256=digest(cfg), code_hashes=code_hashes, calendar=calendar, as_of_trade_date=day,
+                    accepted_at=task['created_at'], information_cutoff=day+'T15:00:00+08:00' if day else None)
+        repo.immutable(plan_path, plan)
+    cfg = plan['config']
+    day = plan['as_of_trade_date']
+    tasks.checkpoint(task_id, as_of_trade_date=day)
+    ranking = []
+    warnings = []
+    rank_counts = dict(universe_count=None, unresolved_count=None, ranking_candidate_count=None,
+                       rankable_positive_count=0, rule_excluded_count=None)
+    ranked_path = 'tasks/' + task_id + '/ranking.json'
+    recovered_path = 'tasks/' + task_id + '/ranking-recovered.json'
+    frozen_rank = repo.read(recovered_path) if repo.exists(recovered_path) else repo.read(ranked_path) if repo.exists(ranked_path) else None
+    if frozen_rank and not frozen_rank.get('ranking_input_valid') and task['operation'] not in {'PROBE','COMPLETE_MISSING'}:
+        frozen_rank = None
+    ranking_input_valid = False
+    if frozen_rank:
+        ranking, rank_counts = frozen_rank['ranking'], frozen_rank['coverage']
+        warnings = frozen_rank['warnings']
+        ranking_input_valid = frozen_rank['ranking_input_valid']
+    elif base:
+        ranking, rank_counts = deepcopy(base['ranking']), deepcopy(base['coverage'])
+        ranking_input_valid = bool(ranking)
+    elif day and task['operation'] != 'PROBE':
+        try:
+            inputs = provider.ranking_inputs(day)
+        except Exception as error:
+            inputs = dict(rows=[], reason=str(error)[:400])
+        source_summary={k:v for k,v in inputs.items() if k not in {'rows','official_universe'}}
+        source_summary['observed_rows']=len(inputs.get('rows',[]))
+        repo.immutable('tasks/'+task_id+'/source-attempts/'+digest(source_summary)+'.json',source_summary)
+        if inputs.get('reason'):
+            warnings.append(inputs['reason'])
+        warnings.extend(str(f)[:500] for f in inputs.get('failures',[]))
+        if inputs.get('rows'):
+            normalized_rows = []
+            for item in inputs['rows']:
+                normalized_rows.append(dict(item, security_id=item.get('security_id',item.get('entity_id')),
+                    dividend=item.get('dividend',dict(status='UNKNOWN',dps=None)),
+                    price_verified=item.get('price_verified',False)))
+            result = rank_dividends(normalized_rows, as_of=day, universe_complete=inputs.get('universe_complete', False))
+            rank_counts = {k:v for k,v in result.items() if k not in {'rows','action'}}
+            ranking_input_valid = bool(result['rows']) or result['ranking_scope']=='VERIFIED_DEFINED_UNIVERSE'
+            for n, row in enumerate(result['rows'], 1):
+                ranking.append(dict(row, rank=n, stock_id=row['security_id'], entity_id=row['security_id'],
+                    name=row.get('name',row['security_id']), dps_ttm_ex=row['dividend']['dps'],
+                    chart_readiness='PENDING', default_series_id=None))
+        else:
+            if not inputs.get('reason'):
+                warnings.append('RANKING_INPUTS_UNAVAILABLE')
+    elif not day:
+        warnings.append('VERIFIED_COMPLETED_TRADE_DATE_UNAVAILABLE')
+    else:
+        warnings.append('SOURCE_PROBE_ONLY_RANKING_NOT_RUN')
+    rank_id = frozen_rank['rank_snapshot_id'] if frozen_rank else base['rank_snapshot_id'] if base else 'rank-' + uuid4().hex
+    if not frozen_rank:
+        from ...domain.valuation_observation.contracts_v1 import serialize
+        rank_record=serialize(dict(ranking=ranking,coverage=rank_counts,rank_snapshot_id=rank_id,
+                       warnings=warnings,ranking_input_valid=ranking_input_valid))
+        if ranking_input_valid or task['operation'] in {'PROBE','COMPLETE_MISSING'}:
+            repo.immutable(recovered_path if repo.exists(ranked_path) else ranked_path,rank_record)
+        else:
+            repo.immutable('tasks/'+task_id+'/ranking-attempts/'+digest(rank_record)+'.json',rank_record)
+    stock_ids = [r.get('entity_id',r.get('stock_id')) for r in ranking] or cfg['probe_stock_ids']
+    stock_names = {r.get('entity_id',r.get('stock_id')):r.get('name') for r in ranking}
+    # Probe objects are independently labelled; never inserted into a dividend ranking.
+    jobs = [('stock', s, stock_names.get(s,s)) for s in stock_ids]
+    jobs.extend(('index', i, INDEX_NAMES[i]) for i in cfg['index_ids'])
+    entities = deepcopy([e for e in base['entities'] if e.get('point_count',0)>1]) if base else []
+    series = deepcopy(base['series']) if base else {}
+    indices = [e for e in entities if e['entity_type']=='index']
+    industries = deepcopy(base['industries']) if base else []
+    industry_preflight=deepcopy(base.get('industry_preflight')) if base else None
+    if task['operation']!='PROBE' and hasattr(provider,'industry_preflight') and (not industry_preflight or industry_preflight.get('status')=='SOURCE_UNAVAILABLE'):
+        tasks.checkpoint(task_id,current_step='INDUSTRY_SOURCE_PREFLIGHT')
+        industry_preflight=provider.industry_preflight(day) if day else {'status':'BLOCKED','reason':'TRADE_DATE_UNVERIFIED'}
+        repo.immutable('tasks/'+task_id+'/industry-preflight/'+digest(industry_preflight)+'.json',industry_preflight)
+        warnings.append('行业：'+industry_preflight['reason'])
+    jobs = [j for j in jobs if not any(e['entity_type']==j[0] and e['entity_id']==j[1] for e in entities)]
+    planned_objects=len(jobs)+len(entities)
+    snapshot = dict(snapshot_id='', rank_snapshot_id=rank_id, as_of_trade_date=day,
+                    information_cutoff=plan['information_cutoff'], created_at=now(), readiness='PARTIAL',
+                    ranking_scope=rank_counts.get('ranking_scope', 'COVERED_ONLY'),
+                    coverage=rank_counts, ranking=ranking, industries=industries, indices=indices,
+                    entities=entities, series=series, calendar=plan['calendar'], warnings=warnings,
+                    industry_preflight=industry_preflight,
+                    action='no_order', formal_eligibility=False, config_sha256=plan['config_sha256'],config=cfg,
+                    code_hashes=code_hashes,
+                    code_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=package.parents[1],text=True).strip())
+
+    def publish():
+        if tasks.cancelled(task_id):
+            raise InterruptedError('TASK_CANCELLED')
+        from ...domain.valuation_observation.contracts_v1 import serialize
+        snapshot['snapshot_id'] = 'snap-' + uuid4().hex
+        snapshot['created_at'] = now()
+        snapshot['coverage'].update(stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if ranking else 0,
+            stock_curves_target=30, probe_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if not ranking else 0,
+            ranking_rows=len(ranking), industry_curves_ready=0, industry_curves_target=None,
+            index_curves_ready=sum(e['entity_type']=='index' and e.get('point_count',0)>1 for e in entities), index_curves_target=7)
+        value = serialize(snapshot)
+        has_curve = any(e.get('point_count',0)>1 for e in entities)
+        current = repo.snapshot()
+        promote = ((ranking_input_valid and (task['operation']!='PROBE')) or
+                   (current is None and has_curve) or
+                   (current is not None and current['rank_snapshot_id']==rank_id and has_curve) or
+                   (current is not None and not current.get('ranking') and has_curve and
+                    sum(e.get('point_count',0)>1 for e in entities)>=sum(e.get('point_count',0)>1 for e in current['entities'])))
+        repo.publish(value, task_sequence=task['created_at'], base_rank=task.get('base_rank_snapshot_id'),promote=promote)
+        tasks.checkpoint(task_id, latest_published_snapshot_id=value['snapshot_id'],
+                         progress_counts=dict(completed_objects=len(entities), planned_objects=planned_objects, requests_used=provider.requests_used))
+
+    publish()
+    for kind, entity_id, name in jobs:
+        if tasks.cancelled(task_id):
+            raise InterruptedError('TASK_CANCELLED')
+        tasks.checkpoint(task_id, current_step='FETCH_'+kind.upper(), completed_steps=len(entities), total_steps=planned_objects)
+        key = digest([kind,entity_id])
+        cache = 'tasks/' + task_id + '/objects/' + key + '.json'
+        entity = dict(entity_type=kind, entity_id=entity_id, name=name, available_series=[], default_series_id=None,
+                      status='UNAVAILABLE', reason=None, point_count=0, selection_basis='RANKED' if ranking else 'SOURCE_PROBE_NOT_RANKED')
+        try:
+            if repo.exists(cache):
+                raw = repo.verified(repo.read(cache))
+            else:
+                raw = provider.stock_series(entity_id) if kind=='stock' else provider.index_series(entity_id)
+                ref = repo.immutable('objects/' + digest(raw) + '.json', raw)
+                repo.immutable(cache, ref)
+            points = [p for p in raw['points'] if p['date'] <= (day or datetime.now(timezone.utc).date().isoformat())]
+            descriptor = dict(raw['descriptor'])
+            descriptor.update(method_id=descriptor.get('method_id','PROVIDER_REPORTED_V1'),
+                earnings_time_basis='PROVIDER_REPORTED', membership_basis='PROVIDER_DEFINED',
+                coverage_basis='UNKNOWN', capital_basis='PROVIDER_DEFINED',
+                earnings_measure='TTM' if descriptor.get('pe_field')=='PE_TTM' else 'UNKNOWN')
+            series_id = 'series-' + digest([kind,entity_id,descriptor])[:24]
+            evidence_id = 'ev-' + digest([kind,entity_id,raw['descriptor']])[:24]
+            evidence = dict(evidence_id=evidence_id, entity_type=kind, entity_id=entity_id,
+                method=descriptor, source_refs=descriptor.get('source_refs',[]),
+                explanation='供应商原始PE；分子、分母及历史披露版本未独立核验。', action='no_order')
+            ev_ref = repo.immutable('evidence/' + evidence_id + '.json', evidence)
+            repo.immutable('evidence/' + evidence_id + '.pointer.json', ev_ref)
+            normalized = dict(raw, points=points, descriptor=descriptor, evidence_id=evidence_id)
+            series[series_id] = repo.immutable('series/' + digest(normalized) + '.json', normalized)
+            entity.update(name=name if kind=='index' else raw.get('name') or name, status='AVAILABLE' if len(points)>1 else 'SNAPSHOT_ONLY', point_count=len(points),
+                available_series=[dict(series_id=series_id, name=descriptor.get('pe_field','供应商PE'), **descriptor)],
+                default_series_id=series_id, latest_pe=points[-1]['pe'] if points else None,
+                latest_point_date=points[-1]['date'] if points else None)
+            if kind == 'stock':
+                from ...infrastructure.valuation_observation.source_evidence_v1 import implemented_dividend_events
+                verified_events=implemented_dividend_events(repo.project,entity_id)
+                entity['implemented_dividend_events']=[e for e in verified_events['implemented_dividend_events'] if day and e['ex_date']<=day and e['announcement_date']<=day]
+                entity['implementation_evidence_errors']=verified_events['errors']
+                try:
+                    dividends = provider.dividend_events(entity_id)
+                    entity['reported_dividend_events'] = dividends['events']
+                    entity['dividend_reason'] = '供应商事件待核实施原件及股份转换；不计入已核验排名。'
+                except Exception as error:
+                    entity['dividend_reason'] = str(error)[:300]
+        except Exception as error:
+            entity['reason'] = str(error)[:400]
+            warnings.append(entity_id + ': ' + str(error)[:200])
+        entities.append(entity)
+        if kind=='index':
+            indices.append(entity)
+        for row in ranking:
+            if row.get('entity_id')==entity_id:
+                row.update(default_series_id=entity.get('default_series_id'), chart_readiness=entity['status'], latest_pe=entity.get('latest_pe'))
+        publish()
+    return dict(status='PARTIAL', completed_steps=len(entities), total_steps=planned_objects,
+                latest_published_snapshot_id=snapshot['snapshot_id'],
+                error_code='DATA_COVERAGE_PARTIAL', error_detail='观察数据已发布；排名、行业与历史证据覆盖按页面逐项列示。')

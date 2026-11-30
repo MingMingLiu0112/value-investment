@@ -691,6 +691,16 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
         <DeliveryOverview stages={flow.stages} onSelect={selectStage} />
       )}
       {strategy === "value" && <ModuleRuntimePanel />}
+      {strategy === "value" && (
+        <Card title="VO1 · 高股息与估值观察台（独立扩展）">
+          <p>
+            按已除息现金观察股息率，比较个股、完整行业和指数的历史PE。数据覆盖与工程进度分开，初筛不代表买入资格。
+          </p>
+          <Link to="/strategy/value/valuation">
+            查看真实数据、来源与运行进度
+          </Link>
+        </Card>
+      )}
       {strategy === "hotspot" && <DualStrategySelection mode="hotspot" />}
       <details open={strategy !== "value"}>
         <summary>流程关系与历史审查说明</summary>

@@ -274,6 +274,9 @@ async function operatorToken(): Promise<string> {
   return handshake;
 }
 
+/** Reuse the existing local-session handshake for explicitly authorized extensions. */
+export const getLocalSessionToken = operatorToken;
+
 //
 // Consume a launcher-provided one-time fragment as soon as the app loads.
 // Client-side navigation otherwise drops it before the first explicit

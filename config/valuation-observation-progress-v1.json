@@ -1,0 +1,14 @@
+{
+  "schema_version": "valuation_observation.progress.v1",
+  "maintenance": "MANUALLY_MAINTAINED_ENGINEERING_EVIDENCE",
+  "updated_at": "2026-11-30",
+  "milestones": [
+    {"milestone_id":"M1","title":"真实纵向链路","status":"LOCAL_BROWSER_ACCEPTED","evidence_refs":["snap-256ced755bbf4c689390cb1b4127dbac","vo1-b3c63fdddfaf4e0d92ec11a9610a3677"],"scope":"一只股票与五个指数的供应商报告值、API、页面和刷新恢复；不代表全市场排名或PIT"},
+    {"milestone_id":"M2","title":"高股息榜单","status":"IN_PROGRESS","evidence_refs":[],"scope":"严格领域计算已实现；全范围同日价格、实施事件和股份换算的实际准入尚未完成"},
+    {"milestone_id":"M3","title":"个股与行业","status":"IN_PROGRESS","evidence_refs":[],"scope":"个股观察可读；完整行业历史与成员口径仍待实际消费"},
+    {"milestone_id":"M4","title":"七指数","status":"PARTIAL_REAL_DATA","evidence_refs":["snap-256ced755bbf4c689390cb1b4127dbac"],"scope":"七个对象已有入口；五个有近期序列，两项仅取得无日期供应商值，不能作为历史点"},
+    {"milestone_id":"M5","title":"可控交互","status":"PARTIAL_ACCEPTANCE","evidence_refs":["tests/test_valuation_observation_runtime.py","tests/test_valuation_observation_integration.py","web/tests/valuation-observatory-contract.test.tsx"],"scope":"隔离任务合同及桌面只读交互已核验；真实取消恢复与移动端仍待验收"},
+    {"milestone_id":"M6","title":"实际验收","status":"IN_PROGRESS","evidence_refs":["docs/current/core-value-development-plan.md"],"scope":"定向测试与构建通过；最终集成及覆盖按唯一开发计划记录，不以单点通过声明全量完成"}
+  ],
+  "action":"no_order"
+}

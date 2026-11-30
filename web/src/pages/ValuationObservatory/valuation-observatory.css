@@ -1,0 +1,133 @@
+.vo {
+  max-width: 1440px;
+  margin: auto;
+  padding: 24px;
+  color: #55232b;
+  background: #fff8f7;
+}
+.vo header {
+  border-top: 5px solid #b4233a;
+  padding: 20px;
+  background: #fbe9e8;
+}
+.vo section,
+.vo article {
+  margin: 16px 0;
+  padding: 16px;
+  background: white;
+  border: 1px solid #edc9cd;
+  border-radius: 10px;
+}
+.vo button,
+.vo select,
+.vo input {
+  padding: 8px;
+  margin: 4px;
+  border: 1px solid #ce9aa2;
+  border-radius: 6px;
+  background: white;
+  color: #852b3a;
+}
+.vo button {
+  cursor: pointer;
+}
+.vo button[aria-pressed="true"] {
+  background: #a9233b;
+  color: white;
+}
+.vo button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.vo-controls,
+.vo nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.vo dl {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr);
+  gap: 8px;
+  font-size: 13px;
+}
+.vo dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.vo dt {
+  color: #895a63;
+}
+.vo-table {
+  overflow: auto;
+}
+.vo table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.vo th,
+.vo td {
+  text-align: left;
+  padding: 10px;
+  border-bottom: 1px solid #efdcdf;
+}
+.vo [role="alert"] {
+  padding: 12px;
+  background: #ffe0df;
+  color: #9d1730;
+}
+.vo-evidence {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(600px, 95vw);
+  overflow: auto;
+  background: white;
+  z-index: 100;
+  padding: 24px;
+  box-shadow: -5px 0 20px #77334433;
+}
+@media (max-width: 600px) {
+  .vo {
+    padding: 8px;
+  }
+  .vo dl {
+    grid-template-columns: 1fr;
+  }
+  .vo-table table {
+    min-width: 640px;
+  }
+  .vo h1 {
+    font-size: 24px;
+  }
+}
+.vo-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 16px 0;
+}
+.vo-metrics > div {
+  padding: 12px 18px;
+  background: #fff;
+  border: 1px solid #edc9cd;
+  border-radius: 8px;
+}
+.vo-metrics span {
+  display: block;
+  font-size: 13px;
+  color: #895a63;
+}
+.vo-metrics strong {
+  display: block;
+  font-size: 22px;
+  margin-top: 6px;
+}
+.vo details {
+  margin: 12px 0;
+}
+.vo summary {
+  cursor: pointer;
+  color: #852b3a;
+}

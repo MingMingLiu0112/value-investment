@@ -1,0 +1,16 @@
+{
+  "schema_version": "valuation_observation.config.v1",
+  "feature_id": "VO1",
+  "enabled": true,
+  "top_n": 30,
+  "universe_scope": "CN_A_ORDINARY_EX_ST_DELISTING_V1",
+  "taxonomy": {"id": "SW2021", "level": "L1"},
+  "probe_stock_ids": ["SSE:600036"],
+  "index_ids": ["CSI:000300", "CSI:000905", "CSI:000852", "SSE:000001", "SZSE:399001", "SZSE:399006", "CSI:000922"],
+  "window_years_supported": [3, 5, 8, 10],
+  "min_band_valid_weeks": 104,
+  "min_band_time_coverage": "0.80",
+  "network_budget": {"requests_per_batch_max": 300, "requests_per_day_max": 1000},
+  "action": "no_order",
+  "formal_eligibility": false
+}

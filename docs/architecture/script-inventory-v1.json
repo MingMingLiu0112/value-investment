@@ -6,7 +6,7 @@
   "counts": {
     "CURRENT_OPERATIONAL_CLI": 0,
     "CURRENT_PRODUCT_CLI": 26,
-    "CURRENT_RESEARCH_CLI": 228,
+    "CURRENT_RESEARCH_CLI": 229,
     "HISTORICAL_VALIDATION_TOOL": 58,
     "COMPANY_RESEARCH_CASE_TOOL": 222,
     "MIGRATION_TOOL": 13,
@@ -8003,6 +8003,19 @@
       "risk": "LOW",
       "line_count": 21,
       "sha256": "7fdbc2dabcc409309a270fbcf57d3182b056d6ec5e986bd735bc0cc9fa79d2bb"
+    },
+    {
+      "path": "scripts/current/build_valuation_observation.py",
+      "category": "CURRENT_RESEARCH_CLI",
+      "current_consumers": [
+        "config/current-cli-entrypoints-v2.json"
+      ],
+      "imports_business_logic": false,
+      "replacement": null,
+      "recommended_action": "KEEP_CURRENT",
+      "risk": "LOW",
+      "line_count": 36,
+      "sha256": "1c3607bf58a89f586fd03896391c307c84954e2af5086b4311d63e919a25f644"
     }
   ]
 }

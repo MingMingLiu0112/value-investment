@@ -39,8 +39,10 @@ export function Workbench({ children }: PropsWithChildren) {
       : strategy === "hotspot"
         ? "/strategy/hotspot"
         : "/daily"
-    : pathname +
-      (pathname === "/daily" && hash === "#confirmations" ? hash : "");
+    : pathname.startsWith("/strategy/value/")
+      ? "/strategy/value"
+      : pathname +
+        (pathname === "/daily" && hash === "#confirmations" ? hash : "");
 
   return (
     <ConfigProvider
