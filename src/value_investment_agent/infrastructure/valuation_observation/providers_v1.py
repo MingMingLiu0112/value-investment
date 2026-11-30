@@ -142,19 +142,112 @@ class PublicProviders:
             raise ValueError('COMPONENT_SOURCE_INCOMPLETE_OR_SCHEMA_CHANGED')
         return rows, [ref]
 
+    def _archived_official_listing(self, entity_id):
+        """Use one latest valid complete official batch per label, never merge vintages."""
+        from urllib.parse import parse_qs
+        from ...official_universe import parse_sse, parse_szse
+        from .stock_components_v1 import parse_official_listing
+        exchange, code = entity_id.split(':')
+        if exchange not in {'SSE', 'SZSE'}:
+            return None, []  # BSE selected-layer dates have a different basis.
+        label = 'SZSE_A' if exchange=='SZSE' else 'SSE_8' if code.startswith('688') else 'SSE_1'
+        if not hasattr(self, '_official_listing_cache'):
+            self._official_listing_cache = {}
+        if label not in self._official_listing_cache:
+            index, errors, candidates, seen = {}, [], [], set()
+            archives = sorted((self.root / 'runtime/daily-marketwide').glob('*/official-universe.json'), reverse=True)[:64]
+            for archive in archives:
+                try:
+                    manifest_bytes = archive.read_bytes()
+                    manifest = json.loads(manifest_bytes)
+                    for source in manifest.get('sources', []):
+                        if source.get('label') != label:
+                            continue
+                        observed = datetime.fromisoformat(source['fetched_at'])
+                        if observed.tzinfo is None:
+                            raise ValueError('OFFICIAL_LISTING_ARCHIVE_TIME_UNZONED')
+                        candidates.append((observed, archive, manifest_bytes, source))
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    errors.append(dict(source='official_listing_archive', label=label, archive=str(archive),
+                                       reason=type(exc).__name__+': '+str(exc)[:250]))
+            for _, archive, manifest_bytes, source in sorted(candidates, key=lambda c:c[0], reverse=True):
+                sha, local = source.get('sha256', ''), None
+                try:
+                    if source.get('http_status', 200) != 200:
+                        raise ValueError('OFFICIAL_LISTING_HTTP_STATUS_'+str(source.get('http_status')))
+                    url = urlsplit(source.get('url', ''))
+                    query = parse_qs(url.query)
+                    if exchange == 'SSE':
+                        valid = (url.hostname=='query.sse.com.cn' and url.path=='/sseQuery/commonQuery.do'
+                            and query.get('sqlId')==['COMMON_SSE_CP_GPJCTPZ_GPLB_GP_L']
+                            and query.get('STOCK_TYPE')==[label.split('_')[1]])
+                    else:
+                        valid = (url.hostname=='www.szse.cn' and url.path=='/api/report/ShowReport'
+                            and query.get('CATALOGID')==['1110'] and query.get('TABKEY')==['tab1']
+                            and query.get('SHOWTYPE')==['xlsx'])
+                    if url.scheme!='https' or not valid:
+                        raise ValueError('OFFICIAL_LISTING_SOURCE_IDENTITY_MISMATCH')
+                    if len(sha)!=64 or any(c not in '0123456789abcdef' for c in sha):
+                        raise ValueError('OFFICIAL_LISTING_HASH_INVALID')
+                    if sha in seen:
+                        errors.append(dict(source='official_listing_archive', label=label, archive=str(archive),
+                                           sha256=sha, reason='DUPLICATE_REJECTED_ORIGINAL_SKIPPED'))
+                        continue
+                    local = archive.parent / 'official-raw' / (sha+'.bin')
+                    if not local.is_file():
+                        local = Path(source.get('local_path', ''))
+                    if not local.is_file():
+                        raise ValueError('OFFICIAL_LISTING_ORIGINAL_MISSING')
+                    body = local.read_bytes()
+                    if hashlib.sha256(body).hexdigest()!=sha:
+                        raise ValueError('OFFICIAL_LISTING_HASH_MISMATCH')
+                    seen.add(sha)  # De-duplicate parsing only after exact-byte verification.
+                    rows = parse_szse(body) if exchange=='SZSE' else parse_sse(body, '主板' if label=='SSE_1' else '科创板')
+                    ref = dict(source, local_path=str(local.resolve()),
+                               manifest_path=str(archive.resolve()), manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest())
+                    batch = {}
+                    for row in rows:
+                        if row.get('exchange')!=exchange or row.get('security_type')!='A股':
+                            continue
+                        key = exchange+':'+row['symbol']
+                        value = parse_official_listing(key, row, [ref])
+                        if key in batch:
+                            raise ValueError('OFFICIAL_LISTING_DUPLICATE_SECURITY_OR_DATE_CONFLICT')
+                        batch[key] = value
+                    if not batch:
+                        raise ValueError('OFFICIAL_LISTING_EMPTY_BATCH')
+                    index = batch  # Atomic admission: never retain half a rejected batch.
+                    break  # Older batches cannot fill holes or silently override dates.
+                except Exception as exc:
+                    reason = str(exc)
+                    if 'Duplicate exchange codes' in reason:
+                        reason = 'OFFICIAL_LISTING_DUPLICATE_SECURITY_OR_DATE_CONFLICT: '+reason
+                    errors.append(dict(source='official_listing_archive', label=label, archive=str(archive),
+                                       sha256=sha, local_path=str(local) if local else None,
+                                       reason=type(exc).__name__+': '+reason[:250]))
+            self._official_listing_cache[label] = (index, errors)
+        index, errors = self._official_listing_cache[label]
+        result = index.get(entity_id)
+        return (dict(result, archive_gaps=list(errors)) if result is not None else None), errors
+
     def stock_listing(self, entity_id):
         # AKShare stock_individual_info_em: f189 = listing date, f57 = security code.
         from .stock_components_v1 import parse_listing
         import re
         if not re.fullmatch(r'(SSE|SZSE|BSE):[0-9]{6}', entity_id):
             raise ValueError('INVALID_STOCK_ID')
+        archived, archive_errors = self._archived_official_listing(entity_id)
+        if archived is not None:
+            return archived
         exchange, code = entity_id.split(':')
         body, ref = self._get('https://push2.eastmoney.com/api/qt/stock/get',
             dict(fltt='2', invt='2', fields='f57,f58,f189', secid=('1.' if exchange=='SSE' else '0.')+code))
         doc = json.loads(body)
         if doc.get('rc') != 0:
             raise ValueError('LISTING_SOURCE_FAILED')
-        return parse_listing(entity_id, doc.get('data'), [ref])
+        result = parse_listing(entity_id, doc.get('data'), [ref])
+        result['archive_gaps'] = archive_errors
+        return result
 
     def stock_components_series(self, entity_id):
         from .stock_components_v1 import parse_components, financial_context

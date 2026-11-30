@@ -242,3 +242,49 @@ def test_static_forward_not_ttm_and_bad_window(project):
     with pytest.raises(ValueError):
         board(project,4)
 
+
+
+def test_board_reads_manifest_once_each_request_and_verifies_each_series(project, monkeypatch):
+    publish(project,[raw(),raw("SSE:600309")])
+    read_model=ObservationReadModel(project)
+    projection=IndustryBoard(read_model)
+    calls=[]
+    original=Path.read_bytes
+    def counted(path):
+        if path.is_relative_to(read_model.repo.root):
+            calls.append(path.relative_to(read_model.repo.root).as_posix())
+        return original(path)
+    monkeypatch.setattr(Path,"read_bytes",counted)
+    first=projection.board(3)
+    assert calls.count("runs/snap-test/manifest.json")==1
+    assert calls.count("objects/series-0.json")==1
+    assert calls.count("objects/series-1.json")==1
+    assert first["coverage"]["stocks"]["with_current_pe"]==2
+    calls.clear()
+    # Reusing the read model must not reuse artifact data across requests.
+    (read_model.repo.root/"objects/series-0.json").write_text("{}",encoding="utf-8")
+    second=projection.board(3)
+    assert calls.count("runs/snap-test/manifest.json")==1
+    assert calls.count("objects/series-0.json")==1
+    assert calls.count("objects/series-1.json")==1
+    assert rep(second)["data_status"]=="REQUEST_FAILED"
+    assert "ARTIFACT_HASH_MISMATCH" in " ".join(rep(second)["reason_codes"])
+    assert rep(second,"SSE:600309")["current_pe"] is not None
+    with pytest.raises(ValueError,match="ARTIFACT_HASH_MISMATCH"):
+        read_model.series("stock",STOCK,"snap-test","series-0",3)
+    # A corrupt manifest is fatal, never replaced by a cached successful request.
+    (read_model.repo.root/"runs/snap-test/manifest.json").write_text("{}",encoding="utf-8")
+    with pytest.raises(ValueError,match="ARTIFACT_HASH_MISMATCH"):
+        projection.board(3)
+
+
+def test_external_series_matches_bound_projection_and_preserves_entity_binding(project):
+    publish(project,[raw(),raw("SSE:600309")])
+    read_model=ObservationReadModel(project)
+    snapshot=read_model.repo.snapshot()
+    for mode in ("CURRENT_WINDOW_FIXED","ROLLING_ASOF"):
+        external=read_model.series("stock",STOCK,"snap-test","series-0",3,mode)
+        bound=read_model._series_from_verified_snapshot(snapshot,"stock",STOCK,"series-0",3,mode)
+        assert external==bound
+    with pytest.raises(FileNotFoundError,match="SERIES_NOT_FOUND_FOR_ENTITY"):
+        read_model._series_from_verified_snapshot(snapshot,"stock",STOCK,"series-1",3)

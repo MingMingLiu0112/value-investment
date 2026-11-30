@@ -293,3 +293,45 @@ it("annual current basis uses one report and does not invent missing statements"
   expect(html).not.toContain("－上年同期累计归母利润");
   expect((html.match(/<tr>/g) ?? []).length).toBe(2);
 });
+import {
+  IndexMetrics,
+  peDisplay,
+} from "../src/pages/ValuationObservatory/Board";
+it("renders actual cached long Decimal PE to two places on stock tiles and index strip while preserving raw inputs", () => {
+  const raw = "25.86962614759822602846845774";
+  const object = {
+    ...tiles[0].representatives[0],
+    current_pe: raw,
+    pe_ttm: raw,
+    percentile: "42.12",
+    pit: false,
+  };
+  const html = renderToStaticMarkup(
+    <IndustryCard
+      tile={{ ...tiles[0], representatives: [object] }}
+      favorites={[]}
+      onStar={() => {}}
+      onOpen={() => {}}
+      onReason={() => {}}
+      starBusy={false}
+      years={8}
+    />,
+  );
+  expect(html).toContain("25.87");
+  expect(html).not.toContain(raw);
+  expect(html).toContain("回溯分位");
+  const index = renderToStaticMarkup(
+    <IndexMetrics object={{ ...object, entity_type: "index" }} />,
+  );
+  expect(index).toContain("25.87");
+  expect(index).not.toContain(raw);
+  expect(index).toContain("回溯分位");
+  expect(object.current_pe).toBe(raw);
+  expect(boardSeries(object, "s", 8).summary.latest_pe).toBe(raw);
+});
+it("keeps missing or nonfinite card PE unavailable and rounds finite values for display only", () => {
+  expect(peDisplay(null)).toBe("—");
+  expect(peDisplay("Infinity")).toBe("—");
+  expect(peDisplay("11.38314961881268416618107722")).toBe("11.38");
+  expect(peDisplay("9.268149953350676455932924592")).toBe("9.27");
+});

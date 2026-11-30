@@ -230,3 +230,23 @@ def financial_context(entity_id, income, cashflow, balance, *, listing=None,
         financial_quality_status="NOT_EVALUATED", special_equity_adjustment_status="NOT_VERIFIED",
         financial_sector_metrics_status="NOT_ACQUIRED", restructuring_comparability_status="NOT_VERIFIED",
         action="no_order", formal_eligibility=False)
+
+
+
+def parse_official_listing(entity_id, row, refs):
+    """Consume the existing official parsers' explicit A-listing-date field only."""
+    exchange, code = entity_id.split(":")
+    if (exchange not in {"SSE", "SZSE"} or row.get("exchange") != exchange
+            or row.get("symbol") != code or row.get("security_type") != "A股"):
+        raise ValueError("OFFICIAL_LISTING_SECURITY_MISMATCH")
+    listed = iso(row["listed_on"])
+    if not refs or not refs[0].get("fetched_at"):
+        raise ValueError("OFFICIAL_LISTING_ARCHIVE_TIME_MISSING")
+    if listed > iso(refs[0]["fetched_at"]):
+        raise ValueError("OFFICIAL_LISTING_AFTER_ARCHIVE_DATE")
+    return dict(listing_date=listed, status="OFFICIAL_ARCHIVED", entity_id=entity_id,
+        security_scope="A_SHARE_SECURITY_NOT_H_SHARE",
+        source_field="LIST_DATE" if exchange=="SSE" else "A股上市日期",
+        raw_value=row["listed_on"], source_refs=refs, pit=False,
+        basis="EXCHANGE_A_SHARE_LISTING_DATE", archive_observed_at=refs[0]["fetched_at"],
+        current_membership_verified=False)

@@ -53,9 +53,9 @@ class IndustryBoard:
                     obj["data_status"]="REQUEST_FAILED"
             else:
                 try:
-                    # Reuse the existing entity-bound series read path and its hash
-                    # checks; its CURRENT_WINDOW_FIXED now uses our shared contract.
-                    projected=self.read_model.series(kind,identity,snapshot["snapshot_id"],sid,years)
+                    # One verified manifest per board request; individual series
+                    # references retain their entity binding and hash checks.
+                    projected=self.read_model._series_from_verified_snapshot(snapshot,kind,identity,sid,years)
                     stats=projected["board_statistics"]
                     method=projected["method"]
                     current=stats.get("current") or {}

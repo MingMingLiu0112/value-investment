@@ -65,7 +65,10 @@ class ObservationReadModel:
                     reasons=snapshot.get('warnings', []))
 
     def entity(self, kind, entity_id, snapshot_id):
-        snapshot = self.repo.snapshot(snapshot_id)
+        return self._entity_from_verified_snapshot(self.repo.snapshot(snapshot_id), kind, entity_id)
+
+    @staticmethod
+    def _entity_from_verified_snapshot(snapshot, kind, entity_id):
         if snapshot is None:
             raise FileNotFoundError('SNAPSHOT_NOT_FOUND')
         entity = next((x for x in snapshot['entities'] if x['entity_type']==kind and x['entity_id']==entity_id), None)
@@ -79,10 +82,22 @@ class ObservationReadModel:
     def series(self, kind, entity_id, snapshot_id, series_id, years=8, mode='CURRENT_WINDOW_FIXED'):
         if years not in (3,5,8,10) or mode not in ('CURRENT_WINDOW_FIXED','ROLLING_ASOF'):
             raise ValueError('INVALID_CHART_PARAMETERS')
-        entity = self.entity(kind, entity_id, snapshot_id)
+        snapshot = self.repo.snapshot(snapshot_id)
+        return self._series_from_verified_snapshot(snapshot, kind, entity_id, series_id, years, mode)
+
+    def _series_from_verified_snapshot(self, snapshot, kind, entity_id, series_id,
+                                       years=8, mode='CURRENT_WINDOW_FIXED'):
+        """Internal request-scoped projection of a repo.snapshot()-verified manifest.
+
+        No instance/global cache: callers own this request's snapshot. Entity/series
+        binding and each referenced series hash are still checked on every call.
+        """
+        if years not in (3,5,8,10) or mode not in ('CURRENT_WINDOW_FIXED','ROLLING_ASOF'):
+            raise ValueError('INVALID_CHART_PARAMETERS')
+        entity = self._entity_from_verified_snapshot(snapshot, kind, entity_id)
         if series_id not in [x['series_id'] for x in entity['available_series']]:
             raise FileNotFoundError('SERIES_NOT_FOUND_FOR_ENTITY')
-        snapshot = self.repo.snapshot(snapshot_id)
+        snapshot_id = snapshot['snapshot_id']
         raw = self.repo.verified(snapshot['series'][series_id])
         all_points = raw['points']
         end = snapshot['as_of_trade_date'] or (all_points[-1]['date'] if all_points else None)

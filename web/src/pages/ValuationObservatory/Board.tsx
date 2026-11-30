@@ -26,6 +26,20 @@ const states: Record<string, string> = {
 };
 export const boardStatus = (o: BoardObject) =>
   states[o.data_status ?? ""] ?? "数据状态待核";
+export const peDisplay = (v: unknown) => {
+  const n = numeric(v);
+  return n === null ? "—" : n.toFixed(2);
+};
+export const percentileLabel = (o: BoardObject) =>
+  o.pit === false ? "回溯分位" : "分位";
+export function IndexMetrics({ object: o }: { object: BoardObject }) {
+  return (
+    <span>
+      PE {peDisplay(o.current_pe)} · {percentileLabel(o)}{" "}
+      {percent(o.percentile)}
+    </span>
+  );
+}
 export const percent = (v: unknown) =>
   numeric(v) === null ? "—" : `${Number(v).toFixed(1)}%`;
 export function important(o: BoardObject) {
@@ -210,9 +224,9 @@ export function IndustryCard({
         className="vo-industry-metric"
         onClick={() => onOpen(t.industry, t)}
       >
-        行业整体PE / 分位：
+        行业整体PE / {percentileLabel(t.industry)}：
         {t.industry.data_status === "VALID"
-          ? `${show(t.industry.current_pe)} / ${percent(t.industry.percentile)}`
+          ? `${peDisplay(t.industry.current_pe)} / ${percent(t.industry.percentile)}`
           : "完整行业数据待补齐"}
       </button>
       <Tags object={t.industry} onReason={onReason} />
@@ -240,10 +254,10 @@ export function IndustryCard({
                 )
                   ? "PE_TTM"
                   : "PE（口径见详情）"}{" "}
-                <b>{show(s.pe_ttm ?? s.current_pe)}</b>
+                <b>{peDisplay(s.pe_ttm ?? s.current_pe)}</b>
               </span>
               <span>
-                {years}年分位 <b>{percent(s.percentile)}</b>
+                {years}年{percentileLabel(s)} <b>{percent(s.percentile)}</b>
               </span>
             </div>
             <small title={(s.reasons ?? []).join("；")}>{boardStatus(s)}</small>
@@ -431,6 +445,9 @@ export default function Board({
             <p>
               申万2021一级 · 31行业 / 35只固定代表股 · 研究观察，不生成交易指令
             </p>
+            <p>
+              当前修订口径下的回溯估值与分位，不代表历史当时可得信息，不构成历史信号或PIT排名。
+            </p>
           </div>
           <div>
             <button
@@ -439,7 +456,7 @@ export default function Board({
               }
               onClick={() => run("REFRESH_ALL")}
             >
-              增量更新
+              更新观察数据
             </button>
             <button disabled={loading} onClick={() => setReload((x) => x + 1)}>
               读取最新结果
@@ -487,9 +504,7 @@ export default function Board({
         {data?.indices.map((o) => (
           <button key={o.entity_id} onClick={() => open(o)}>
             <strong>{o.name}</strong>
-            <span>
-              PE {show(o.current_pe)} · 分位 {percent(o.percentile)}
-            </span>
+            <IndexMetrics object={o} />
             <small>
               {boardStatus(o)} · {show(o.latest_point_date)}
             </small>
