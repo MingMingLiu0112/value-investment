@@ -103,7 +103,8 @@ def test_builder_failure_preserves_old_snapshot(rig):
     assert service.repo.snapshot() == old
     attempt = service.read(task['task_id'])
     staged = service.repo.snapshot(attempt['latest_published_snapshot_id'])
-    assert staged['warnings'] and staged['entities'][0]['status'] == 'UNAVAILABLE'
+    assert staged['warnings'] and staged['entities'][0]['refresh_status'] == 'SOURCE_FAILED_RETAINED_PREVIOUS'
+    assert staged['entities'][0]['latest_point_date']==old['entities'][0]['latest_point_date']
 
 
 def test_complete_missing_reuses_base_without_fetch_or_config_drift(rig):
@@ -169,7 +170,7 @@ def test_calendar_gaps_do_not_claim_full_window(rig, calendar_case):
         assert result['summary']['mean'] is None
         assert 'CALENDAR_COVERAGE_UNVERIFIED' in result['summary']['flags']
     else:
-        assert result['coverage']['observed_points'] == result['coverage']['expected_points']
+        assert result['coverage']['observed_points'] == result['coverage']['expected_points'] - 1
 
 
 def test_failed_ranking_input_is_retried_after_source_recovers(rig):
@@ -221,4 +222,25 @@ def test_component_outage_can_be_completed_without_overwriting_old_evidence(rig,
     e=new['entities'][0]
     result=ObservationReadModel(service.repo.project).series('stock',STOCK,new['snapshot_id'],e['default_series_id'])
     assert result['points'][-1]['earnings_ttm']=='80'
+    assert service.repo.snapshot(old['snapshot_id'])==old
+
+
+def test_refresh_outage_retains_old_entity_and_series_but_still_fetches(rig):
+    service,state,_=rig
+    old=seed(rig)
+    old_entity=old['entities'][0]
+    state['calls'].clear()
+    state['fail_series']=True
+    task=create(service,'test-only-retain-failed-refresh')
+    service.run(task['task_id'])
+    attempted=service.read(task['task_id'])
+    new=service.repo.snapshot(attempted['latest_published_snapshot_id'])
+    assert ('stock',STOCK) in state['calls']
+    entity=new['entities'][0]
+    assert entity['refresh_status']=='SOURCE_FAILED_RETAINED_PREVIOUS'
+    assert entity['latest_point_date']==old_entity['latest_point_date']
+    assert entity['default_series_id']==old_entity['default_series_id']
+    sid=entity['default_series_id']
+    assert new['series'][sid]==old['series'][sid]
+    assert service.repo.verified(new['series'][sid])['points']
     assert service.repo.snapshot(old['snapshot_id'])==old

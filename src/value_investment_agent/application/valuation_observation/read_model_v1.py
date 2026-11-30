@@ -7,6 +7,10 @@ from ...infrastructure.valuation_observation.repository_v1 import ObservationRep
 from ...domain.valuation_observation.pe_series_v1 import reference_statistics
 from ...domain.valuation_observation.contracts_v1 import serialize, months_before
 
+from ...domain.valuation_observation.industry_board_statistics_v1 import (
+    CONTRACT as BOARD_STATS_CONTRACT, fixed_statistics, legal_history_start,
+)
+
 INDEX_NAMES = {'CSI:000300':'沪深300', 'CSI:000905':'中证500', 'CSI:000852':'中证1000',
                'SSE:000001':'上证综指', 'SZSE:399001':'深证成指', 'SZSE:399006':'创业板指', 'CSI:000922':'中证红利'}
 
@@ -85,6 +89,35 @@ class ObservationReadModel:
         if not end:
             raise ValueError('NO_SERIES_DATES')
         start = months_before(date.fromisoformat(end), years*12).isoformat()
+        if mode == 'CURRENT_WINDOW_FIXED':
+            method = dict(raw['descriptor'], entity_type=kind)
+            # Do not promote a vendor taxonomy or a representative basket.
+            if kind == 'industry' and entity.get('taxonomy'):
+                method.setdefault('taxonomy', entity['taxonomy'])
+            stats = fixed_statistics(all_points, as_of=end, calendar=snapshot.get('calendar', {}),
+                legal_start=legal_history_start(entity, method, raw), years=years, method=method)
+            current = stats.get('current') or {}
+            display = [dict(p, mean=stats['mean'], lower=stats['lower'], upper=stats['upper'],
+                            point_evidence_id=raw.get('evidence_id')) for p in stats['points']]
+            stats['points'] = display
+            return serialize(dict(identity=dict(snapshot_id=snapshot_id, rank_snapshot_id=snapshot['rank_snapshot_id'],
+                    entity_type=kind,entity_id=entity_id,series_id=series_id),
+                method=dict(method,band_mode=mode,window_years=years,stddev_ddof=1,
+                    statistics_contract_version=BOARD_STATS_CONTRACT,
+                    requested_window=stats['requested_window'],effective_statistics_window=stats['effective_window']),
+                coverage=dict(actual_start=stats['actual_start'],actual_end=stats['actual_end'],
+                    expected_points=stats['expected_weeks'],observed_points=stats['observed_weeks'],
+                    valid_positive_pe_points=stats['valid_weeks'],full_window_available=stats['coverage']==1,
+                    time_coverage=stats['coverage']),
+                summary=dict(latest_pe=current.get('pe'),latest_point_date=current.get('date'),
+                    comparison_trade_date=end,freshness_status=stats['freshness_status'],lag_trading_sessions=stats['lag_trading_sessions'],
+                    mean=stats['mean'],stddev=stats['stddev'],lower=stats['lower'],upper=stats['upper'],
+                    percentile_midrank=stats['percentile']/100 if stats['percentile'] is not None else None,
+                    percentile=stats['percentile'],percentile_scale='0_100',z=stats['z'],
+                    observation_state=stats['observation_state'],reference_valid=stats['reference_valid'],
+                    statistics_contract_version=BOARD_STATS_CONTRACT,
+                    observed_band_coverage=stats['observed_band_coverage'],
+                    flags=stats['reasons']+stats['eligibility_reasons']),points=display,board_statistics=stats,financial_context=raw.get('financial_context')))
         sampled = weekly([p for p in all_points if p['date'] <= end])
         points = [dict(p) for p in sampled if p['date'] >= start]
         # Only a verified complete calendar may establish a time coverage denominator.
@@ -110,7 +143,7 @@ class ObservationReadModel:
         fresh = latest_date == snapshot['as_of_trade_date'] and latest_date is not None
         return serialize(dict(identity=dict(snapshot_id=snapshot_id, rank_snapshot_id=snapshot['rank_snapshot_id'],
                 entity_type=kind, entity_id=entity_id, series_id=series_id),
-            method=dict(raw['descriptor'], band_mode=mode, window_years=years, stddev_ddof=1,
+            method=dict(raw['descriptor'], band_mode=mode, window_years=years, stddev_ddof=1, statistics_contract_version='vo1-legacy-rolling-104w',
                         requested_window=dict(start=start,end=end), effective_statistics_window=dict(start=points[0]['date'] if points else None,end=latest_date)),
             coverage=dict(actual_start=all_points[0]['date'] if all_points else None, actual_end=latest_date,
                           expected_points=len(expected) if expected else None, observed_points=len(points),

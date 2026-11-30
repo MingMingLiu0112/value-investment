@@ -125,21 +125,63 @@ class PublicProviders:
                 series['descriptor']['name_resolution_error'] = f'{type(exc).__name__}: {exc}'
         return series
 
-    def stock_components_series(self, entity_id):
-        from .stock_components_v1 import parse_components
+    def _component_report(self, code, report_name, page_size):
+        # AKShare stock_report_em uses these named Eastmoney reports. Keep bytes
+        # and explicit pagination admission rather than positional DataFrame columns.
+        params = dict(columns='ALL', source='WEB', client='WEB',
+            filter=f'(SECURITY_CODE="{code}")', pageNumber='1', sortTypes='-1',
+            reportName=report_name, sortColumns='TRADE_DATE' if report_name=='RPT_VALUEANALYSIS_DET' else 'REPORT_DATE',
+            pageSize=str(page_size))
+        body, ref = self._get('https://datacenter-web.eastmoney.com/api/data/v1/get', params)
+        doc = json.loads(body, parse_float=Decimal)
+        result = doc.get('result') or {}
+        rows = result.get('data')
+        if (doc.get('success') is False or result.get('pages') != 1 or
+            not isinstance(rows, list) or not rows or type(result.get('count')) is not int or
+            result['count'] != len(rows) or len(rows) > page_size):
+            raise ValueError('COMPONENT_SOURCE_INCOMPLETE_OR_SCHEMA_CHANGED')
+        return rows, [ref]
+
+    def stock_listing(self, entity_id):
+        # AKShare stock_individual_info_em: f189 = listing date, f57 = security code.
+        from .stock_components_v1 import parse_listing
         import re
-        code = entity_id.split(':')[-1]
-        if not re.fullmatch(r'\d{6}', code):
+        if not re.fullmatch(r'(SSE|SZSE|BSE):[0-9]{6}', entity_id):
             raise ValueError('INVALID_STOCK_ID')
-        endpoint = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
-        common = dict(columns='ALL', source='WEB', client='WEB', filter=f'(SECURITY_CODE="{code}")', pageNumber='1', sortTypes='-1')
-        market_body, market_ref = self._get(endpoint, dict(common, reportName='RPT_VALUEANALYSIS_DET', sortColumns='TRADE_DATE', pageSize='5000'))
-        income_body, income_ref = self._get(endpoint, dict(common, reportName='RPT_DMSK_FN_INCOME', sortColumns='REPORT_DATE', pageSize='200'))
-        documents = [json.loads(b, parse_float=Decimal) for b in (market_body, income_body)]
-        for doc in documents:
-            if not doc.get('result') or doc['result'].get('pages') != 1 or not doc['result'].get('data'):
-                raise ValueError('COMPONENT_SOURCE_INCOMPLETE_OR_SCHEMA_CHANGED')
-        return parse_components(entity_id, documents[0]['result']['data'], documents[1]['result']['data'], [market_ref, income_ref])
+        exchange, code = entity_id.split(':')
+        body, ref = self._get('https://push2.eastmoney.com/api/qt/stock/get',
+            dict(fltt='2', invt='2', fields='f57,f58,f189', secid=('1.' if exchange=='SSE' else '0.')+code))
+        doc = json.loads(body)
+        if doc.get('rc') != 0:
+            raise ValueError('LISTING_SOURCE_FAILED')
+        return parse_listing(entity_id, doc.get('data'), [ref])
+
+    def stock_components_series(self, entity_id):
+        from .stock_components_v1 import parse_components, financial_context
+        import re
+        if not re.fullmatch(r'(SSE|SZSE|BSE):[0-9]{6}', entity_id):
+            raise ValueError('INVALID_STOCK_ID')
+        code = entity_id.split(':')[1]
+        market, market_refs = self._component_report(code, 'RPT_VALUEANALYSIS_DET', 5000)
+        income, income_refs = self._component_report(code, 'RPT_DMSK_FN_INCOME', 200)
+        # Optional fundamentals fail independently; they must not erase a usable PE series.
+        extra, refs, errors = {}, {'income': income_refs}, []
+        for kind, report in (('cashflow', 'RPT_DMSK_FN_CASHFLOW'), ('balance', 'RPT_DMSK_FN_BALANCE')):
+            try:
+                rows, source_refs = self._component_report(code, report, 200)
+                financial_context(entity_id, income, rows if kind=='cashflow' else [],
+                                  rows if kind=='balance' else [])
+                extra[kind], refs[kind] = rows, source_refs
+            except Exception as exc:
+                errors.append(dict(source=kind, reason=type(exc).__name__+': '+str(exc)[:300]))
+        try:
+            listing = self.stock_listing(entity_id)
+        except Exception as exc:
+            listing = None
+            errors.append(dict(source='listing', reason=type(exc).__name__+': '+str(exc)[:300]))
+        return parse_components(entity_id, market, income, market_refs+income_refs,
+            cashflow=extra.get('cashflow'), balance=extra.get('balance'), listing=listing,
+            report_refs=refs, source_errors=errors)
 
     def stock_name(self, entity_id):
         import re

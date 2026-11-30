@@ -218,7 +218,7 @@ export default function ValueWorkbench() {
           </p>
           <Space wrap>
             <Link to="/project">价值策略开发进度</Link>
-            <Link to="/strategy/value/valuation">高股息与估值观察台</Link>
+            <Link to="/strategy/value/valuation">行业估值观察 · 31行业</Link>
             <Link to="/strategy/hotspot">热点波段开发进度</Link>
             <Link to="/system">当前服务与数据状态</Link>
             <a href="#value-candidates">研究候选</a>

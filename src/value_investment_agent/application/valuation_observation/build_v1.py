@@ -15,10 +15,12 @@ from ...domain.valuation_observation.dividend_rank_v1 import rank_dividends
 def build_observation(tasks, task):
     repo = tasks.repo
     cfg = task.get('config_snapshot') or config(repo.project)
+    selection = task.get('representative_selection')
     task_id = task['task_id']
     base = repo.snapshot(task['base_snapshot_id']) if task['base_snapshot_id'] else None
+    previous_snapshot = base or repo.snapshot()
     if base:
-        cfg = base['config']
+        cfg = base['config'] if not selection else cfg
     provider = PublicProviders(repo.project, allow_network=True,
         request_budget=cfg['network_budget']['requests_per_batch_max'], cancelled=lambda:tasks.cancelled(task_id))
     tasks.checkpoint(task_id, current_step='SOURCE_PREFLIGHT')
@@ -41,10 +43,13 @@ def build_observation(tasks, task):
         if requested and requested not in completed:
             raise ValueError('TRADE_DATE_NOT_VERIFIED_COMPLETED')
         day = requested or (max(completed) if completed else None)
-        plan = dict(config=cfg, config_sha256=digest(cfg), code_hashes=code_hashes, calendar=calendar, as_of_trade_date=day,
+        plan = dict(previous_snapshot_id=previous_snapshot['snapshot_id'] if previous_snapshot else None, representative_selection=selection, config=cfg, config_sha256=digest(dict(config=cfg, representative_selection=selection)), code_hashes=code_hashes, calendar=calendar, as_of_trade_date=day,
                     accepted_at=task['created_at'], information_cutoff=day+'T15:00:00+08:00' if day else None)
         repo.immutable(plan_path, plan)
+    previous_snapshot = repo.snapshot(plan['previous_snapshot_id']) if plan.get('previous_snapshot_id') else None
     cfg = plan['config']
+    selection = plan.get('representative_selection')
+    representatives = [r for i in selection['snapshot']['industries'] for r in i['representatives']] if selection else []
     day = plan['as_of_trade_date']
     tasks.checkpoint(task_id, as_of_trade_date=day)
     ranking = []
@@ -64,7 +69,7 @@ def build_observation(tasks, task):
     elif base:
         ranking, rank_counts = deepcopy(base['ranking']), deepcopy(base['coverage'])
         ranking_input_valid = bool(ranking)
-    elif day and task['operation'] != 'PROBE':
+    elif day and task['operation'] != 'PROBE' and (not selection or task['operation']=='REBUILD_RANKING'):
         try:
             inputs = provider.ranking_inputs(day)
         except Exception as error:
@@ -94,7 +99,7 @@ def build_observation(tasks, task):
     elif not day:
         warnings.append('VERIFIED_COMPLETED_TRADE_DATE_UNAVAILABLE')
     else:
-        warnings.append('SOURCE_PROBE_ONLY_RANKING_NOT_RUN')
+        warnings.append('CURATED_SELECTION_RANKING_NOT_RUN' if selection else 'SOURCE_PROBE_ONLY_RANKING_NOT_RUN')
     rank_id = frozen_rank['rank_snapshot_id'] if frozen_rank else base['rank_snapshot_id'] if base else 'rank-' + uuid4().hex
     if not frozen_rank:
         from ...domain.valuation_observation.contracts_v1 import serialize
@@ -104,12 +109,15 @@ def build_observation(tasks, task):
             repo.immutable(recovered_path if repo.exists(ranked_path) else ranked_path,rank_record)
         else:
             repo.immutable('tasks/'+task_id+'/ranking-attempts/'+digest(rank_record)+'.json',rank_record)
-    stock_ids = [r.get('entity_id',r.get('stock_id')) for r in ranking] or cfg['probe_stock_ids']
+    stock_ids = [r['stock_id'] for r in representatives] if selection else ([r.get('entity_id',r.get('stock_id')) for r in ranking] or cfg['probe_stock_ids'])
     stock_names = {r.get('entity_id',r.get('stock_id')):r.get('name') for r in ranking}
+    if selection:
+        stock_names = {r['stock_id']:r['name'] for r in representatives}
     # Probe objects are independently labelled; never inserted into a dividend ranking.
     jobs = [('stock', s, stock_names.get(s,s)) for s in stock_ids]
     jobs.extend(('index', i, INDEX_NAMES[i]) for i in cfg['index_ids'])
-    entities = deepcopy([e for e in base['entities'] if e.get('point_count',0)>1 and e.get('component_status') != 'SOURCE_FAILED']) if base else []
+    wanted = {(kind, key) for kind, key, _ in jobs}
+    entities = deepcopy([e for e in base['entities'] if (e['entity_type'],e['entity_id']) in wanted if e.get('point_count',0)>1 and e.get('component_status') != 'SOURCE_FAILED']) if base else []
     series = deepcopy(base['series']) if base else {}
     indices = [e for e in entities if e['entity_type']=='index']
     industries = deepcopy(base['industries']) if base else []
@@ -128,7 +136,7 @@ def build_observation(tasks, task):
                     entities=entities, series=series, calendar=plan['calendar'], warnings=warnings,
                     industry_preflight=industry_preflight,
                     action='no_order', formal_eligibility=False, config_sha256=plan['config_sha256'],config=cfg,
-                    code_hashes=code_hashes,
+                    representative_selection=selection, code_hashes=code_hashes,
                     code_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=package.parents[1],text=True).strip())
 
     def publish():
@@ -137,8 +145,8 @@ def build_observation(tasks, task):
         from ...domain.valuation_observation.contracts_v1 import serialize
         snapshot['snapshot_id'] = 'snap-' + uuid4().hex
         snapshot['created_at'] = now()
-        snapshot['coverage'].update(stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if ranking else 0,
-            stock_curves_target=30, probe_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if not ranking else 0,
+        snapshot['coverage'].update(stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if (ranking or selection) else 0,
+            stock_curves_target=len(stock_ids) if selection else 30, representative_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if selection else 0, representative_stock_curves_target=len(stock_ids) if selection else 0, probe_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if not ranking and not selection else 0,
             ranking_rows=len(ranking), industry_curves_ready=0, industry_curves_target=None,
             index_curves_ready=sum(e['entity_type']=='index' and e.get('point_count',0)>1 for e in entities), index_curves_target=7)
         value = serialize(snapshot)
@@ -161,7 +169,8 @@ def build_observation(tasks, task):
         key = digest([kind,entity_id])
         cache = 'tasks/' + task_id + '/objects/' + key + '.json'
         entity = dict(entity_type=kind, entity_id=entity_id, name=name, available_series=[], default_series_id=None,
-                      status='UNAVAILABLE', reason=None, point_count=0, selection_basis='RANKED' if ranking else 'SOURCE_PROBE_NOT_RANKED')
+                      status='UNAVAILABLE', reason=None, point_count=0, selection_basis='CURATED_INDUSTRY_REPRESENTATIVES' if selection else ('RANKED' if ranking else 'SOURCE_PROBE_NOT_RANKED'))
+        previous = next((e for e in (previous_snapshot or {}).get('entities',[]) if e['entity_type']==kind and e['entity_id']==entity_id and e.get('point_count',0)>1), None)
         try:
             if repo.exists(cache):
                 raw = repo.verified(repo.read(cache))
@@ -175,9 +184,11 @@ def build_observation(tasks, task):
                 else:
                     raw = provider.stock_series(entity_id) if kind=='stock' else provider.index_series(entity_id)
                 ref = repo.immutable('objects/' + digest(raw) + '.json', raw)
-                if not raw['descriptor'].get('component_error'):
+                if len(raw.get('points',[]))>1 and not raw['descriptor'].get('component_error'):
                     repo.immutable(cache, ref)
             points = [p for p in raw['points'] if p['date'] <= (day or datetime.now(timezone.utc).date().isoformat())]
+            if previous and len(points)<2:
+                raise ValueError('REFRESH_INSUFFICIENT_POINTS_RETAINED_PREVIOUS')
             descriptor = dict(raw['descriptor'])
             descriptor.update(method_id=descriptor.get('method_id','PROVIDER_REPORTED_V1'),
                 earnings_time_basis=descriptor.get('earnings_time_basis','PROVIDER_REPORTED'), membership_basis='PROVIDER_DEFINED',
@@ -196,6 +207,9 @@ def build_observation(tasks, task):
                 available_series=[dict(series_id=series_id, name=descriptor.get('pe_field','供应商PE'), **descriptor)],
                 default_series_id=series_id, latest_pe=points[-1]['pe'] if points else None,
                 latest_point_date=points[-1]['date'] if points else None)
+            for field in ('financial_context','listing_date'):
+                if field in raw:
+                    entity[field] = deepcopy(raw[field])
             if kind == 'stock':
                 entity['component_status'] = 'SOURCE_FAILED' if descriptor.get('component_error') else ('AVAILABLE' if any(p.get('market_cap') is not None and p.get('earnings_ttm') is not None for p in points) else 'MISSING')
                 from ...infrastructure.valuation_observation.source_evidence_v1 import implemented_dividend_events
@@ -209,6 +223,13 @@ def build_observation(tasks, task):
                 except Exception as error:
                     entity['dividend_reason'] = str(error)[:300]
         except Exception as error:
+            if previous:
+                entity = deepcopy(previous)
+                entity['refresh_status'] = 'SOURCE_FAILED_RETAINED_PREVIOUS'
+                entity['retained_from_snapshot_id'] = previous_snapshot['snapshot_id']
+                for item in entity.get('available_series',[]):
+                    sid = item['series_id']
+                    series[sid] = deepcopy(previous_snapshot['series'][sid])
             entity['reason'] = str(error)[:400]
             warnings.append(entity_id + ': ' + str(error)[:200])
         entities.append(entity)

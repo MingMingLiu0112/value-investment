@@ -1,3 +1,4 @@
+import type { IndustryBoard, BoardPreferences } from "../types/industryBoard";
 import { getLocalSessionToken } from "./api";
 import type {
   Snapshot,
@@ -43,6 +44,12 @@ const query = (snapshot: string) =>
 const entityPath = (e: Entity) =>
   `entities/${encodeURIComponent(e.entity_type)}/${encodeURIComponent(e.entity_id)}`;
 export const valuationObservation = {
+  board: (years: number, signal?: AbortSignal) =>
+    request<IndustryBoard>(`board?window_years=${years}`, signal),
+  preferences: (signal?: AbortSignal) =>
+    request<BoardPreferences>("preferences", signal),
+  favorite: (entity_id: string, starred: boolean) =>
+    request<BoardPreferences>("preferences", undefined, { entity_id, starred }),
   catalog: (s?: AbortSignal) => request<Catalog>("catalog", s),
   overview: (s?: AbortSignal) => request<Snapshot>("overview", s),
   list: (

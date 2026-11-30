@@ -39,6 +39,32 @@ def register_valuation_observation_routes(api: FastAPI, *, project, sessions, po
         # Startup recovery is explicit; public GET remains side-effect free.
         tasks.recover_interrupted()
 
+    @api.get(prefix+'/board')
+    def industry_board(window_years: int=8):
+        from ...application.valuation_observation.industry_board_v1 import board
+        return call(lambda:board(project, years=window_years))
+
+    @api.get(prefix+'/preferences')
+    def observation_preferences():
+        from ...application.valuation_observation.preferences_v1 import preferences
+        return call(lambda:preferences(project))
+
+    @api.post(prefix+'/preferences')
+    async def observation_preferences_write(request: Request):
+        error=denied(request)
+        if error is not None:
+            return error
+        import json
+        from ...application.valuation_observation.preferences_v1 import set_favorite
+        raw=await request.body()
+        if len(raw)>4000:
+            return response(status=422,error='REQUEST_TOO_LARGE')
+        try:
+            payload=json.loads(raw)
+        except (ValueError,TypeError):
+            return response(status=422,error='INVALID_JSON')
+        return call(lambda:set_favorite(project,payload))
+
     @api.get(prefix+'/catalog')
     def catalog():
         return call(view.catalog)

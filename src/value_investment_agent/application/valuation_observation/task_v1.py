@@ -1,6 +1,7 @@
 """Bounded batch tasks over existing atomic IO/locks; GET never mutates."""
 from datetime import datetime, timezone, date
 import json
+import hashlib
 import re
 from uuid import uuid4
 from ...infrastructure.valuation_observation.repository_v1 import ObservationRepository, digest, safe_key
@@ -11,6 +12,27 @@ TERMINAL = {'SUCCESS', 'PARTIAL', 'BLOCKED', 'FAILED', 'CANCELLED'}
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+def representative_selection(project):
+    """Read and validate the explicit current selection, excluding deferred entries."""
+    path = project / 'config/industry-representatives-v2.json'
+    if not path.is_file():
+        return None
+    raw = path.read_bytes()
+    selection = json.loads(raw.decode('utf-8-sig'))
+    industries = selection['industries']
+    representatives = [r for industry in industries for r in industry['representatives']]
+    ids = [r['stock_id'] for r in representatives]
+    if (selection.get('selection_id') != 'sw2021-l1-curated-20261130-v2'
+            or len(industries) != 31 or len(ids) != 35 or len(set(ids)) != 35
+            or sum(len(i['representatives']) == 1 for i in industries) != 27
+            or sum(len(i['representatives']) == 2 for i in industries) != 4
+            or any(i.get('taxonomy') != 'SW2021' or i.get('level') != 'L1' for i in industries)
+            or any(not re.fullmatch(r'(SSE|SZSE|BSE):\d{6}', key) for key in ids)):
+        raise ValueError('INVALID_FIXED_REPRESENTATIVE_SELECTION')
+    return dict(selection_id=selection['selection_id'], sha256=hashlib.sha256(raw).hexdigest(),
+                source_path='config/industry-representatives-v2.json', snapshot=selection)
+
 
 class ObservationTasks:
     def __init__(self, project, builder=None):
@@ -65,6 +87,7 @@ class ObservationTasks:
                 if previous['request_sha256'] != digest(request):
                     raise RuntimeError('IDEMPOTENCY_KEY_CONFLICT')
                 return self.read(previous['task_id'])
+            selection = representative_selection(self.repo.project)
             base = None
             if request['operation'] == 'COMPLETE_MISSING':
                 if not payload.get('base_snapshot_id'):
@@ -73,6 +96,12 @@ class ObservationTasks:
                 if day is not None and day != base['as_of_trade_date']:
                     raise ValueError('BASE_DATE_CONFLICT')
                 day = base['as_of_trade_date']
+            execution_key = digest(dict(operation=request['operation'], payload=dict(payload, as_of_trade_date=day), config=config_snapshot, selection=selection))
+            for active_path in (self.repo.root/'tasks').glob('*/task.json'):
+                active = self.repo.read(active_path.relative_to(self.repo.root).as_posix())
+                if active.get('execution_key') == execution_key and active['status'] in {'QUEUED','RUNNING'}:
+                    self.repo.immutable(index, dict(task_id=active['task_id'], request_sha256=digest(request)))
+                    return self.read(active['task_id'])
             created = now()
             task_id = 'vo1-' + uuid4().hex
             value = dict(task_id=task_id, operation=request['operation'], scope='PUBLIC_VALUATION_OBSERVATION',
@@ -81,7 +110,7 @@ class ObservationTasks:
                          progress_counts={}, steps=[], base_snapshot_id=payload.get('base_snapshot_id'),
                          latest_published_snapshot_id=None, error_code=None, error_detail=None,
                          request=request, input_sha256=digest(request), workflow_version=VERSION,
-                         config_snapshot=config_snapshot,
+                         execution_key=execution_key, config_snapshot=config_snapshot, representative_selection=selection,
                          as_of_trade_date=day, base_rank_snapshot_id=base['rank_snapshot_id'] if base else None,
                          attempt=0, action='no_order', formal_eligibility=False)
             self.repo.immutable('tasks/' + task_id + '/request.json', request)

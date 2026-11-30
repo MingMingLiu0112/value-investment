@@ -1,0 +1,1011 @@
+[
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:002311",
+        "industry_id": "SW2021:L1:110000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:002311",
+        "entity_type": "stock",
+        "valuation_guidance": "利润与农产品价格周期并看；TTM归母净利润非正时PE不适用，正常化利润、成本和现金流辅助。",
+        "stock_code": "002311",
+        "name": "海大集团",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 1,
+    "industry_id": "SW2021:L1:110000",
+    "industry_name": "农林牧渔",
+    "industry_index_code": "801010.SI",
+    "industry_code": "110000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:110000",
+      "data_status": "DATA_MISSING",
+      "name": "农林牧渔",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600309",
+        "industry_id": "SW2021:L1:220000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600309",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合产品价差、原料成本、产能利用率和正常化利润，避免周期高利润造成低PE假象。",
+        "stock_code": "600309",
+        "name": "万华化学",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 2,
+    "industry_id": "SW2021:L1:220000",
+    "industry_name": "基础化工",
+    "industry_index_code": "801030.SI",
+    "industry_code": "220000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:220000",
+      "data_status": "DATA_MISSING",
+      "name": "基础化工",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600019",
+        "industry_id": "SW2021:L1:230000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600019",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合PB/ROE、钢材与原料价差及资本开支。",
+        "stock_code": "600019",
+        "name": "宝钢股份",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 3,
+    "industry_id": "SW2021:L1:230000",
+    "industry_name": "钢铁",
+    "industry_index_code": "801040.SI",
+    "industry_code": "230000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:230000",
+      "data_status": "DATA_MISSING",
+      "name": "钢铁",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601899",
+        "industry_id": "SW2021:L1:240000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601899",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合商品价格、资源储量、矿山成本、资本开支和中周期利润。",
+        "stock_code": "601899",
+        "name": "紫金矿业",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 4,
+    "industry_id": "SW2021:L1:240000",
+    "industry_name": "有色金属",
+    "industry_index_code": "801050.SI",
+    "industry_code": "240000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:240000",
+      "data_status": "DATA_MISSING",
+      "name": "有色金属",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:002475",
+        "industry_id": "SW2021:L1:270000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:002475",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可展示，需同时检查客户集中度、业务结构改变及利润兑现。",
+        "stock_code": "002475",
+        "name": "立讯精密",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "加强观察"
+      }
+    ],
+    "display_order": 5,
+    "industry_id": "SW2021:L1:270000",
+    "industry_name": "电子",
+    "industry_index_code": "801080.SI",
+    "industry_code": "270000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:270000",
+      "data_status": "DATA_MISSING",
+      "name": "电子",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600660",
+        "industry_id": "SW2021:L1:280000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600660",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可展示，结合汽车销量、海外工厂回报及汇兑损益。",
+        "stock_code": "600660",
+        "name": "福耀玻璃",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 6,
+    "industry_id": "SW2021:L1:280000",
+    "industry_name": "汽车",
+    "industry_index_code": "801880.SI",
+    "industry_code": "280000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:280000",
+      "data_status": "DATA_MISSING",
+      "name": "汽车",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:000333",
+        "industry_id": "SW2021:L1:330000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:000333",
+        "entity_type": "stock",
+        "valuation_guidance": "PE与全球需求、汇率、利润率及现金分红覆盖联合观察。",
+        "stock_code": "000333",
+        "name": "美的集团",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 7,
+    "industry_id": "SW2021:L1:330000",
+    "industry_name": "家用电器",
+    "industry_index_code": "801110.SI",
+    "industry_code": "330000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:330000",
+      "data_status": "DATA_MISSING",
+      "name": "家用电器",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 2,
+    "representatives": [
+      {
+        "entity_id": "SSE:600519",
+        "industry_id": "SW2021:L1:340000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600519",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可作为核心观察之一；结合终端价格、渠道库存、销量和经营现金流判断利润可持续性。",
+        "stock_code": "600519",
+        "name": "贵州茅台",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      },
+      {
+        "entity_id": "SSE:600887",
+        "industry_id": "SW2021:L1:340000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600887",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可用；同时观察原奶周期、产品结构、存货和扣非利润，不能把一次性减值反转当永久增长。",
+        "stock_code": "600887",
+        "name": "伊利股份",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 8,
+    "industry_id": "SW2021:L1:340000",
+    "industry_name": "食品饮料",
+    "industry_index_code": "801120.SI",
+    "industry_code": "340000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:340000",
+      "data_status": "DATA_MISSING",
+      "name": "食品饮料",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600398",
+        "industry_id": "SW2021:L1:350000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600398",
+        "entity_type": "stock",
+        "valuation_guidance": "PE同时检查存货、门店效率和经营现金流，高分配率需验证持续性。",
+        "stock_code": "600398",
+        "name": "海澜之家",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "加强观察"
+      }
+    ],
+    "display_order": 9,
+    "industry_id": "SW2021:L1:350000",
+    "industry_name": "纺织服饰",
+    "industry_index_code": "801130.SI",
+    "industry_code": "350000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:350000",
+      "data_status": "DATA_MISSING",
+      "name": "纺织服饰",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:603195",
+        "industry_id": "SW2021:L1:360000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:603195",
+        "entity_type": "stock",
+        "valuation_guidance": "PE结合家装需求和品类扩展；A股实际历史不足八年，不补造早期数据。",
+        "stock_code": "603195",
+        "name": "公牛集团",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 10,
+    "industry_id": "SW2021:L1:360000",
+    "industry_name": "轻工制造",
+    "industry_index_code": "801140.SI",
+    "industry_code": "360000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:360000",
+      "data_status": "DATA_MISSING",
+      "name": "轻工制造",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:300760",
+        "industry_id": "SW2021:L1:370000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:300760",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可用但须看设备采购周期、海外增长、应收账款及利润增速；2025年利润下滑不能忽略。",
+        "stock_code": "300760",
+        "name": "迈瑞医疗",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 11,
+    "industry_id": "SW2021:L1:370000",
+    "industry_name": "医药生物",
+    "industry_index_code": "801150.SI",
+    "industry_code": "370000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:370000",
+      "data_status": "DATA_MISSING",
+      "name": "医药生物",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 2,
+    "representatives": [
+      {
+        "entity_id": "SSE:600900",
+        "industry_id": "SW2021:L1:410000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600900",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合来水/利用小时、电价、资本开支、债务与自由现金流。",
+        "stock_code": "600900",
+        "name": "长江电力",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      },
+      {
+        "entity_id": "SSE:601985",
+        "industry_id": "SW2021:L1:410000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601985",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合来水/利用小时、电价、资本开支、债务与自由现金流。",
+        "stock_code": "601985",
+        "name": "中国核电",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 12,
+    "industry_id": "SW2021:L1:410000",
+    "industry_name": "公用事业",
+    "industry_index_code": "801160.SI",
+    "industry_code": "410000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:410000",
+      "data_status": "DATA_MISSING",
+      "name": "公用事业",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601816",
+        "industry_id": "SW2021:L1:420000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601816",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可观察；配合客流、票价、路网清算、资本开支与自由现金流。",
+        "stock_code": "601816",
+        "name": "京沪高铁",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 13,
+    "industry_id": "SW2021:L1:420000",
+    "industry_name": "交通运输",
+    "industry_index_code": "801170.SI",
+    "industry_code": "420000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:420000",
+      "data_status": "DATA_MISSING",
+      "name": "交通运输",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600048",
+        "industry_id": "SW2021:L1:430000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600048",
+        "entity_type": "stock",
+        "valuation_guidance": "PE仅辅助且低权重；重点看回款、存货减值、结转毛利、债务与NAV/RNAV，不用历史分红承诺稳定收益。",
+        "stock_code": "600048",
+        "name": "保利发展",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "有限观察"
+      }
+    ],
+    "display_order": 14,
+    "industry_id": "SW2021:L1:430000",
+    "industry_name": "房地产",
+    "industry_index_code": "801180.SI",
+    "industry_code": "430000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:430000",
+      "data_status": "DATA_MISSING",
+      "name": "房地产",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601888",
+        "industry_id": "SW2021:L1:450000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601888",
+        "entity_type": "stock",
+        "valuation_guidance": "PE须结合客流、客单价、折扣率、政策和减值；历史高盈利不能直接外推。",
+        "stock_code": "601888",
+        "name": "中国中免",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "有限观察"
+      }
+    ],
+    "display_order": 15,
+    "industry_id": "SW2021:L1:450000",
+    "industry_name": "商贸零售",
+    "industry_index_code": "801200.SI",
+    "industry_code": "450000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:450000",
+      "data_status": "DATA_MISSING",
+      "name": "商贸零售",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:300012",
+        "industry_id": "SW2021:L1:460000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:300012",
+        "entity_type": "stock",
+        "valuation_guidance": "PE较适合持续服务业务；同时检查实验室投入、利用率、并购商誉、经营现金流。",
+        "stock_code": "300012",
+        "name": "华测检测",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 16,
+    "industry_id": "SW2021:L1:460000",
+    "industry_name": "社会服务",
+    "industry_index_code": "801210.SI",
+    "industry_code": "460000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:460000",
+      "data_status": "DATA_MISSING",
+      "name": "社会服务",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 2,
+    "representatives": [
+      {
+        "entity_id": "SSE:601398",
+        "industry_id": "SW2021:L1:480000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601398",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合PB/ROE、净息差、不良率、拨备覆盖、资本充足率；不能用非金融企业自由现金流口径机械评价。",
+        "stock_code": "601398",
+        "name": "工商银行",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "金融专用模型研究"
+      },
+      {
+        "entity_id": "SSE:600036",
+        "industry_id": "SW2021:L1:480000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600036",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合PB/ROE、净息差、零售资产质量与资本充足率；股息仍须采用事件实施口径。",
+        "stock_code": "600036",
+        "name": "招商银行",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "金融专用模型研究"
+      }
+    ],
+    "display_order": 17,
+    "industry_id": "SW2021:L1:480000",
+    "industry_name": "银行",
+    "industry_index_code": "801780.SI",
+    "industry_code": "480000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:480000",
+      "data_status": "DATA_MISSING",
+      "name": "银行",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601318",
+        "industry_id": "SW2021:L1:490000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601318",
+        "entity_type": "stock",
+        "valuation_guidance": "PE仅辅助，补充P/EV、新业务价值、营运利润、投资收益、偿付能力；会计准则变化需处理。",
+        "stock_code": "601318",
+        "name": "中国平安",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "金融专用模型研究"
+      }
+    ],
+    "display_order": 18,
+    "industry_id": "SW2021:L1:490000",
+    "industry_name": "非银金融",
+    "industry_index_code": "801790.SI",
+    "industry_code": "490000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:490000",
+      "data_status": "DATA_MISSING",
+      "name": "非银金融",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600673",
+        "industry_id": "SW2021:L1:510000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600673",
+        "entity_type": "stock",
+        "valuation_guidance": "PE适用性弱：多元业务、利润基数与重组影响需拆分，优先分部估值SOTP；不标稳定高股息或价值准入。",
+        "stock_code": "600673",
+        "name": "东阳光",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅分类覆盖观察"
+      }
+    ],
+    "display_order": 19,
+    "industry_id": "SW2021:L1:510000",
+    "industry_name": "综合",
+    "industry_index_code": "801230.SI",
+    "industry_code": "510000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:510000",
+      "data_status": "DATA_MISSING",
+      "name": "综合",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600585",
+        "industry_id": "SW2021:L1:610000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600585",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合水泥/玻纤价格、供需及正常化利润，PB作为辅助。",
+        "stock_code": "600585",
+        "name": "海螺水泥",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 20,
+    "industry_id": "SW2021:L1:610000",
+    "industry_name": "建筑材料",
+    "industry_index_code": "801710.SI",
+    "industry_code": "610000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:610000",
+      "data_status": "DATA_MISSING",
+      "name": "建筑材料",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601668",
+        "industry_id": "SW2021:L1:620000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601668",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合应收账款、回款、订单质量、债务及房地产敞口。",
+        "stock_code": "601668",
+        "name": "中国建筑",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 21,
+    "industry_id": "SW2021:L1:620000",
+    "industry_name": "建筑装饰",
+    "industry_index_code": "801720.SI",
+    "industry_code": "620000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:620000",
+      "data_status": "DATA_MISSING",
+      "name": "建筑装饰",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 2,
+    "representatives": [
+      {
+        "entity_id": "SZSE:300750",
+        "industry_id": "SW2021:L1:630000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:300750",
+        "entity_type": "stock",
+        "valuation_guidance": "属于增长与制造周期叠加，需检查单位盈利、产能利用率和技术替代，不用低PE单独判便宜。",
+        "stock_code": "300750",
+        "name": "宁德时代",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      },
+      {
+        "entity_id": "SSE:600406",
+        "industry_id": "SW2021:L1:630000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600406",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可用于历史位置，结合电网投资、交付节奏及回款验证。",
+        "stock_code": "600406",
+        "name": "国电南瑞",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "加强观察"
+      }
+    ],
+    "display_order": 22,
+    "industry_id": "SW2021:L1:630000",
+    "industry_name": "电力设备",
+    "industry_index_code": "801730.SI",
+    "industry_code": "630000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:630000",
+      "data_status": "DATA_MISSING",
+      "name": "电力设备",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600031",
+        "industry_id": "SW2021:L1:640000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600031",
+        "entity_type": "stock",
+        "valuation_guidance": "强周期，PE与中周期利润、订单和经营现金流并看。",
+        "stock_code": "600031",
+        "name": "三一重工",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "周期观察"
+      }
+    ],
+    "display_order": 23,
+    "industry_id": "SW2021:L1:640000",
+    "industry_name": "机械设备",
+    "industry_index_code": "801890.SI",
+    "industry_code": "640000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:640000",
+      "data_status": "DATA_MISSING",
+      "name": "机械设备",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600760",
+        "industry_id": "SW2021:L1:650000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600760",
+        "entity_type": "stock",
+        "valuation_guidance": "交付与定价周期会影响TTM；关注订单、交付、预收及现金流。",
+        "stock_code": "600760",
+        "name": "中航沈飞",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 24,
+    "industry_id": "SW2021:L1:650000",
+    "industry_name": "国防军工",
+    "industry_index_code": "801740.SI",
+    "industry_code": "650000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:650000",
+      "data_status": "DATA_MISSING",
+      "name": "国防军工",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:002415",
+        "industry_id": "SW2021:L1:710000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:002415",
+        "entity_type": "stock",
+        "valuation_guidance": "PE可展示，跟踪海外限制、应收款、创新业务投入及主业利润。",
+        "stock_code": "002415",
+        "name": "海康威视",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 25,
+    "industry_id": "SW2021:L1:710000",
+    "industry_name": "计算机",
+    "industry_index_code": "801750.SI",
+    "industry_code": "710000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:710000",
+      "data_status": "DATA_MISSING",
+      "name": "计算机",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:002027",
+        "industry_id": "SW2021:L1:720000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:002027",
+        "entity_type": "stock",
+        "valuation_guidance": "利润及广告需求波动需拆解，现金流对照扣非利润，重估税费及非经常事项。",
+        "stock_code": "002027",
+        "name": "分众传媒",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 26,
+    "industry_id": "SW2021:L1:720000",
+    "industry_name": "传媒",
+    "industry_index_code": "801760.SI",
+    "industry_code": "720000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:720000",
+      "data_status": "DATA_MISSING",
+      "name": "传媒",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600941",
+        "industry_id": "SW2021:L1:730000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600941",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合资本开支、自由现金流、派息覆盖；A股上市历史不足八年，不能拼接港股价格。",
+        "stock_code": "600941",
+        "name": "中国移动",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 27,
+    "industry_id": "SW2021:L1:730000",
+    "industry_name": "通信",
+    "industry_index_code": "801770.SI",
+    "industry_code": "730000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:730000",
+      "data_status": "DATA_MISSING",
+      "name": "通信",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601088",
+        "industry_id": "SW2021:L1:740000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601088",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合煤价、销量、长协结构及正常化利润，历史派现不能直接外推。",
+        "stock_code": "601088",
+        "name": "中国神华",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 28,
+    "industry_id": "SW2021:L1:740000",
+    "industry_name": "煤炭",
+    "industry_index_code": "801950.SI",
+    "industry_code": "740000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:740000",
+      "data_status": "DATA_MISSING",
+      "name": "煤炭",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:601857",
+        "industry_id": "SW2021:L1:750000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:601857",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合油气价格、炼化价差、产量、资本开支及现金分红覆盖。",
+        "stock_code": "601857",
+        "name": "中国石油",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "仅行业观察"
+      }
+    ],
+    "display_order": 29,
+    "industry_id": "SW2021:L1:750000",
+    "industry_name": "石油石化",
+    "industry_index_code": "801960.SI",
+    "industry_code": "750000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:750000",
+      "data_status": "DATA_MISSING",
+      "name": "石油石化",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SSE:600323",
+        "industry_id": "SW2021:L1:760000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SSE:600323",
+        "entity_type": "stock",
+        "valuation_guidance": "PE配合项目回款、经营现金流、非经常收益和并购口径变化。",
+        "stock_code": "600323",
+        "name": "瀚蓝环境",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "常规研究观察"
+      }
+    ],
+    "display_order": 30,
+    "industry_id": "SW2021:L1:760000",
+    "industry_name": "环保",
+    "industry_index_code": "801970.SI",
+    "industry_code": "760000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:760000",
+      "data_status": "DATA_MISSING",
+      "name": "环保",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  },
+  {
+    "representative_count": 1,
+    "representatives": [
+      {
+        "entity_id": "SZSE:300896",
+        "industry_id": "SW2021:L1:770000",
+        "data_status": "DATA_MISSING",
+        "stock_id": "SZSE:300896",
+        "entity_type": "stock",
+        "valuation_guidance": "PE适用性须随业绩变化复核；监管、产品集中度和价格竞争重要。财报显示盈利下滑时不能机械低PE抄底。",
+        "stock_code": "300896",
+        "name": "爱美客",
+        "reasons": ["尚未读取后端计算结果"],
+        "research_mode_label": "有限观察"
+      }
+    ],
+    "display_order": 31,
+    "industry_id": "SW2021:L1:770000",
+    "industry_name": "美容护理",
+    "industry_index_code": "801980.SI",
+    "industry_code": "770000",
+    "industry": {
+      "entity_type": "industry",
+      "entity_id": "SW2021:L1:770000",
+      "data_status": "DATA_MISSING",
+      "name": "美容护理",
+      "reasons": ["完整行业数据待补齐"]
+    },
+    "level": "L1",
+    "taxonomy": "SW2021"
+  }
+]
