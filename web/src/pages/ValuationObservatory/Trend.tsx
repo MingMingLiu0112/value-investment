@@ -68,11 +68,24 @@ export default function Trend({
       timeScale: { timeVisible: false },
     });
     const draw = (key: keyof Point, color: string) => {
-      for (const group of segments(series.points, key)) {
+      const groups = segments(series.points, key);
+      for (const [index, group] of groups.entries()) {
         const line = chart.addSeries(LineSeries, {
           color,
           lineWidth: 2,
           pointMarkersVisible: group.length === 1,
+          priceLineVisible: false,
+          lastValueVisible: index === groups.length - 1,
+          ...(field !== "pe"
+            ? {
+                priceFormat: {
+                  type: "custom" as const,
+                  minMove: 0.01,
+                  formatter: (value: number) =>
+                    `${(value / 100000000).toFixed(2)}亿`,
+                },
+              }
+            : {}),
         });
         line.setData(group);
       }
