@@ -109,7 +109,7 @@ def build_observation(tasks, task):
     # Probe objects are independently labelled; never inserted into a dividend ranking.
     jobs = [('stock', s, stock_names.get(s,s)) for s in stock_ids]
     jobs.extend(('index', i, INDEX_NAMES[i]) for i in cfg['index_ids'])
-    entities = deepcopy([e for e in base['entities'] if e.get('point_count',0)>1]) if base else []
+    entities = deepcopy([e for e in base['entities'] if e.get('point_count',0)>1 and e.get('component_status') != 'SOURCE_FAILED']) if base else []
     series = deepcopy(base['series']) if base else {}
     indices = [e for e in entities if e['entity_type']=='index']
     industries = deepcopy(base['industries']) if base else []
@@ -166,20 +166,28 @@ def build_observation(tasks, task):
             if repo.exists(cache):
                 raw = repo.verified(repo.read(cache))
             else:
-                raw = provider.stock_series(entity_id) if kind=='stock' else provider.index_series(entity_id)
+                if kind == 'stock' and hasattr(provider, 'stock_components_series'):
+                    try:
+                        raw = provider.stock_components_series(entity_id)
+                    except Exception as component_error:
+                        raw = provider.stock_series(entity_id)
+                        raw['descriptor']['component_error'] = str(component_error)[:400]
+                else:
+                    raw = provider.stock_series(entity_id) if kind=='stock' else provider.index_series(entity_id)
                 ref = repo.immutable('objects/' + digest(raw) + '.json', raw)
-                repo.immutable(cache, ref)
+                if not raw['descriptor'].get('component_error'):
+                    repo.immutable(cache, ref)
             points = [p for p in raw['points'] if p['date'] <= (day or datetime.now(timezone.utc).date().isoformat())]
             descriptor = dict(raw['descriptor'])
             descriptor.update(method_id=descriptor.get('method_id','PROVIDER_REPORTED_V1'),
-                earnings_time_basis='PROVIDER_REPORTED', membership_basis='PROVIDER_DEFINED',
-                coverage_basis='UNKNOWN', capital_basis='PROVIDER_DEFINED',
-                earnings_measure='TTM' if descriptor.get('pe_field')=='PE_TTM' else 'UNKNOWN')
+                earnings_time_basis=descriptor.get('earnings_time_basis','PROVIDER_REPORTED'), membership_basis='PROVIDER_DEFINED',
+                coverage_basis='UNKNOWN', capital_basis=descriptor.get('capital_basis','PROVIDER_DEFINED'),
+                earnings_measure=descriptor.get('earnings_measure', 'TTM' if descriptor.get('pe_field')=='PE_TTM' else 'UNKNOWN'))
             series_id = 'series-' + digest([kind,entity_id,descriptor])[:24]
             evidence_id = 'ev-' + digest([kind,entity_id,raw['descriptor']])[:24]
             evidence = dict(evidence_id=evidence_id, entity_type=kind, entity_id=entity_id,
                 method=descriptor, source_refs=descriptor.get('source_refs',[]),
-                explanation='供应商原始PE；分子、分母及历史披露版本未独立核验。', action='no_order')
+                explanation=descriptor.get('component_explanation','供应商原始PE；分子、分母及历史披露版本未独立核验。'), action='no_order')
             ev_ref = repo.immutable('evidence/' + evidence_id + '.json', evidence)
             repo.immutable('evidence/' + evidence_id + '.pointer.json', ev_ref)
             normalized = dict(raw, points=points, descriptor=descriptor, evidence_id=evidence_id)
@@ -189,6 +197,7 @@ def build_observation(tasks, task):
                 default_series_id=series_id, latest_pe=points[-1]['pe'] if points else None,
                 latest_point_date=points[-1]['date'] if points else None)
             if kind == 'stock':
+                entity['component_status'] = 'SOURCE_FAILED' if descriptor.get('component_error') else ('AVAILABLE' if any(p.get('market_cap') is not None and p.get('earnings_ttm') is not None for p in points) else 'MISSING')
                 from ...infrastructure.valuation_observation.source_evidence_v1 import implemented_dividend_events
                 verified_events=implemented_dividend_events(repo.project,entity_id)
                 entity['implemented_dividend_events']=[e for e in verified_events['implemented_dividend_events'] if day and e['ex_date']<=day and e['announcement_date']<=day]

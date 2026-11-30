@@ -125,6 +125,22 @@ class PublicProviders:
                 series['descriptor']['name_resolution_error'] = f'{type(exc).__name__}: {exc}'
         return series
 
+    def stock_components_series(self, entity_id):
+        from .stock_components_v1 import parse_components
+        import re
+        code = entity_id.split(':')[-1]
+        if not re.fullmatch(r'\d{6}', code):
+            raise ValueError('INVALID_STOCK_ID')
+        endpoint = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
+        common = dict(columns='ALL', source='WEB', client='WEB', filter=f'(SECURITY_CODE="{code}")', pageNumber='1', sortTypes='-1')
+        market_body, market_ref = self._get(endpoint, dict(common, reportName='RPT_VALUEANALYSIS_DET', sortColumns='TRADE_DATE', pageSize='5000'))
+        income_body, income_ref = self._get(endpoint, dict(common, reportName='RPT_DMSK_FN_INCOME', sortColumns='REPORT_DATE', pageSize='200'))
+        documents = [json.loads(b, parse_float=Decimal) for b in (market_body, income_body)]
+        for doc in documents:
+            if not doc.get('result') or doc['result'].get('pages') != 1 or not doc['result'].get('data'):
+                raise ValueError('COMPONENT_SOURCE_INCOMPLETE_OR_SCHEMA_CHANGED')
+        return parse_components(entity_id, documents[0]['result']['data'], documents[1]['result']['data'], [market_ref, income_ref])
+
     def stock_name(self, entity_id):
         import re
         code = entity_id.split(':')[-1]

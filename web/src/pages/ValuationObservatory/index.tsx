@@ -211,7 +211,10 @@ function EntityView({
           <details>
             <summary>市值与 TTM 利润（人民币元）</summary>
             <p>
-              来源未提供可核验分子、分母时，不能归一化，也不能用指数点位倒推利润。
+              {String(
+                visible.method.component_explanation ??
+                  "来源未提供市值或利润明细；不能用指数点位或 PE 倒推利润。",
+              )}
             </p>
             <Trend
               field="market_cap"

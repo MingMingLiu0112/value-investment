@@ -197,3 +197,28 @@ def test_restart_acknowledges_cancelled_worker(rig):
     assert recovered['status'] == 'CANCELLED'
     assert recovered['worker_active'] is False
     assert 'resume' in recovered['allowed_actions']
+
+def test_component_outage_can_be_completed_without_overwriting_old_evidence(rig, monkeypatch):
+    service, state, _ = rig
+    provider=build_v1.PublicProviders
+    state['component_outage']=True
+    def components(self, entity_id):
+        if state['component_outage']:
+            raise RuntimeError('TEST_ONLY_COMPONENT_OUTAGE')
+        raw=self.stock_series(entity_id)
+        raw['descriptor']['method_id']='TEST_ONLY_COMPONENTS'
+        for point in raw['points']:
+            point.update(market_cap='1000',earnings_ttm='80')
+        return raw
+    monkeypatch.setattr(provider,'stock_components_series',components,raising=False)
+    old=seed(rig)
+    assert old['entities'][0]['component_status']=='SOURCE_FAILED'
+    state['component_outage']=False
+    task=create(service,'test-only-component-recovery','COMPLETE_MISSING',base_snapshot_id=old['snapshot_id'])
+    service.run(task['task_id'])
+    new=service.repo.snapshot()
+    assert new['entities'][0]['component_status']=='AVAILABLE'
+    e=new['entities'][0]
+    result=ObservationReadModel(service.repo.project).series('stock',STOCK,new['snapshot_id'],e['default_series_id'])
+    assert result['points'][-1]['earnings_ttm']=='80'
+    assert service.repo.snapshot(old['snapshot_id'])==old

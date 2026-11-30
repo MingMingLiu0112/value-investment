@@ -197,3 +197,31 @@ def test_source_evidence_rejects_wrong_company_or_unbound_index(test_only_implem
     result=implemented_dividend_events(root,artifact_refs=[ref])
     assert result['implemented_dividend_events']==[]
     assert 'OFFICIAL_INDEX_ORIGINAL_BINDING_MISSING' in result['errors'][0]['error']
+
+
+def test_market_components_independent_ttm_and_missing_bridge():
+    from value_investment_agent.infrastructure.valuation_observation.stock_components_v1 import parse_components
+    market = [dict(SECURITY_CODE='600036', SECUCODE='600036.SH', TRADE_DATE='2026-11-30', TOTAL_MARKET_CAP=1000, CLOSE_PRICE=10, TOTAL_SHARES=100, PE_TTM=999)]
+    def report(period, profit, notice):
+        return dict(SECURITY_CODE='600036', SECUCODE='600036.SH', REPORT_TYPE_CODE='001', REPORT_DATE=period, NOTICE_DATE=notice, PARENT_NETPROFIT=profit)
+    income=[report('2026-09-30',116,'2026-10-31'), report('2025-12-31',150,'2026-03-28'),report('2025-09-30',113,'2026-10-31')]
+    result=parse_components('SSE:600036',market,income,[])
+    assert result['points'][0]['earnings_ttm']=='153'
+    assert result['points'][0]['market_cap']=='1000'
+    assert result['descriptor']['pit'] is False
+    assert parse_components('SSE:600036',market,income[:-1],[])['points'][0]['earnings_ttm'] is None
+    income[0]['NOTICE_DATE']='2026-11-30'
+    assert parse_components('SSE:600036',market,income,[])['points'][0]['earnings_report_period']=='2025-12-31'
+    market[0]['TOTAL_MARKET_CAP']=1001
+    with pytest.raises(ValueError, match='SHARE_BASIS_CONFLICT'):
+        parse_components('SSE:600036',market,income,[])
+
+
+def test_market_components_reject_wrong_issuer_and_conflicting_period():
+    from value_investment_agent.infrastructure.valuation_observation.stock_components_v1 import parse_components
+    row=dict(SECURITY_CODE='600036',SECUCODE='600036.SH', REPORT_TYPE_CODE='001',REPORT_DATE='2025-12-31',NOTICE_DATE='2026-03-28',PARENT_NETPROFIT=0)
+    assert parse_components('SSE:600036',[],[row],[])['points']==[]
+    with pytest.raises(ValueError,match='CONFLICTING_REPORT_REVISIONS'):
+        parse_components('SSE:600036',[],[row,dict(row,PARENT_NETPROFIT=1)],[])
+    with pytest.raises(ValueError,match='ISSUER_MISMATCH'):
+        parse_components('SSE:600036',[],[dict(row,SECURITY_CODE='600887')],[])

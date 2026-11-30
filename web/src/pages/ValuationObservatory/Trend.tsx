@@ -50,11 +50,17 @@ export default function Trend({
   onEvidence: (id: string) => void;
   field?: "pe" | "market_cap" | "earnings_ttm";
 }) {
+  const hasData = segments(series.points, field).length > 0;
+  const title = {
+    pe: "市盈率 PE（倍）",
+    market_cap: "市值（人民币元）",
+    earnings_ttm: "TTM 归母利润（人民币元）",
+  }[field];
   const ref = useRef<HTMLDivElement>(null);
   const [bands, setBands] = useState(true);
   const [reset, setReset] = useState(0);
   useEffect(() => {
-    if (!ref.current) return;
+    if (!hasData || !ref.current) return;
     const chart = createChart(ref.current, {
       height: 300,
       width: ref.current.clientWidth,
@@ -113,9 +119,27 @@ export default function Trend({
       chart.unsubscribeClick(click);
       chart.remove();
     };
-  }, [series, field, bands, reset, onEvidence]);
+  }, [series, field, bands, reset, onEvidence, hasData]);
+  if (!hasData) {
+    const reason =
+      series.coverage[`${field}_reason`] ??
+      series.summary[`${field}_reason`] ??
+      (field === "pe"
+        ? (series.summary.reason_code ??
+          series.coverage.reason ??
+          series.points.find((p) => p.reason_code)?.reason_code)
+        : undefined) ??
+      "当前来源未提供该字段的有效数值";
+    return (
+      <section aria-label={title}>
+        <h3>{title}</h3>
+        <p>暂无可核验数据：{String(reason)}。不填零、不插值。</p>
+      </section>
+    );
+  }
   return (
-    <section>
+    <section aria-label={title}>
+      <h3>{title}</h3>
       <button onClick={() => setReset((x) => x + 1)}>复位缩放</button>
       {field === "pe" && (
         <label>
@@ -128,22 +152,12 @@ export default function Trend({
         </label>
       )}
       <p>
-        红线为原值，棕线为均值，浅色线为上下参考线。缺少整周观测时断线；不据此判定交易日历缺失。
+        {field === "pe"
+          ? "红线为 PE 原值，棕线为均值，浅色线为上下参考线。"
+          : "红线为对应金额，TTM 利润为报表累计值桥接结果。"}
+        缺少整周观测时断线；不据此判定交易日历缺失。
       </p>
-      <div ref={ref} />
-      {!segments(series.points, field).length && (
-        <p>
-          暂无可核验的
-          {field === "pe" ? "PE" : field === "market_cap" ? "市值" : "TTM利润"}
-          数据；不填零、不插值。
-          {String(
-            series.summary.reason_code ??
-              series.coverage.reason ??
-              series.points.find((p) => p.reason_code)?.reason_code ??
-              "来源未提供有效值",
-          )}
-        </p>
-      )}
+      <div ref={ref} data-valuation-chart={field} />
     </section>
   );
 }
