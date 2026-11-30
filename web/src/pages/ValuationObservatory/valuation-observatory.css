@@ -318,3 +318,35 @@
     max-width: 100%;
   }
 }
+/* Compact tiles: retain both representatives without tall research-purpose blocks. */
+.vo .vo-tile {
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.vo .vo-tile button {
+  margin: 0;
+}
+.vo .vo-tile .vo-star {
+  padding: 0 4px;
+  font-size: 18px;
+}
+.vo .vo-tile .vo-industry-metric {
+  padding: 5px 0;
+  font-size: 11px;
+}
+.vo .vo-tile .vo-stock-row {
+  padding: 4px 0;
+}
+.vo .vo-tile .vo-stock-heading {
+  min-height: 23px;
+}
+.vo .vo-tile .vo-stock-numbers {
+  padding: 2px 0;
+}
+.vo .vo-tile .vo-research-tag {
+  display: none;
+}
+.vo .vo-tile footer {
+  margin-top: 5px;
+}
