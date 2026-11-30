@@ -638,10 +638,11 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
         <Link to="/strategy/value">价值研究工作台</Link>
       </nav>
       {strategy === "value" && (
-        <Card
-          title={`最近交付 · ${deliveryReviewMeta.reviewedAt}`}
-          size="small"
-        >
+        <details className="architecture-source">
+          <summary>历史研究复核记录 · {deliveryReviewMeta.reviewedAt}</summary>
+          <p>
+            以下数字来自当时的研究和条件复算。当前任务、估值和价格核验请以公司研究详情为准。
+          </p>
           <p>
             D1、G2 已在公司页实测从零启动
             deepseek-flash，独立生成任务编号，刷新可恢复状态与费用。11 月 27
@@ -684,11 +685,20 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
             6,325,360,667
             股。登记股本连续性、两路分红实付和重大事件材料性仍待核，当前条件价留空。
           </p>
-          <Link to="/decisions/600887?strategy=value">打开伊利研究详情</Link>
-        </Card>
+          <Link to="/decisions/600887?strategy=value">
+            打开伊利研究详情与证据
+          </Link>
+        </details>
       )}
       {strategy === "value" && (
-        <DeliveryOverview stages={flow.stages} onSelect={selectStage} />
+        <>
+          <Alert
+            type="info"
+            message={`模块交付状态为人工复核记录（${deliveryReviewMeta.reviewedAt}）`}
+            description="点击模块查看验收范围及来源。下方运行面板读取实际任务回执；当前缺少回执的模块，以面板给出的状态为准。"
+          />
+          <DeliveryOverview stages={flow.stages} onSelect={selectStage} />
+        </>
       )}
       {strategy === "value" && <ModuleRuntimePanel />}
       {strategy === "value" && (
