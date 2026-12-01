@@ -39,10 +39,12 @@ export function Workbench({ children }: PropsWithChildren) {
       : strategy === "hotspot"
         ? "/strategy/hotspot"
         : "/daily"
-    : pathname.startsWith("/strategy/value/")
-      ? "/strategy/value"
-      : pathname +
-        (pathname === "/daily" && hash === "#confirmations" ? hash : "");
+    : pathname === "/strategy/value/valuation"
+      ? pathname
+      : pathname.startsWith("/strategy/value/")
+        ? "/strategy/value"
+        : pathname +
+          (pathname === "/daily" && hash === "#confirmations" ? hash : "");
 
   return (
     <ConfigProvider
@@ -65,13 +67,31 @@ export function Workbench({ children }: PropsWithChildren) {
               <div className="workbench-nav-group" key={group.title}>
                 <p>{group.title}</p>
                 {group.links.map(([href, name]) => (
-                  <Link
-                    key={href}
-                    to={href}
-                    aria-current={section === href ? "page" : undefined}
-                  >
-                    {name}
-                  </Link>
+                  <div key={href}>
+                    <Link
+                      to={href}
+                      aria-current={section === href ? "page" : undefined}
+                    >
+                      {name}
+                    </Link>
+                    {href === "/strategy/value" && (
+                      <div
+                        className="workbench-subnav"
+                        aria-label="价值策略子目录"
+                      >
+                        <Link
+                          to="/strategy/value/valuation"
+                          aria-current={
+                            section === "/strategy/value/valuation"
+                              ? "page"
+                              : undefined
+                          }
+                        >
+                          行业估值观察
+                        </Link>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             ))}

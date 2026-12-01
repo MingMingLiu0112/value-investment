@@ -169,3 +169,13 @@
 .workbench-content :focus-visible {
   outline-color: var(--wb-accent);
 }
+
+.workbench-subnav {
+  margin: 2px 0 6px 14px;
+  padding-left: 8px;
+  border-left: 1px solid #ffffff55;
+}
+.workbench-nav-group .workbench-subnav a {
+  font-size: 13px;
+  padding: 7px 10px;
+}
