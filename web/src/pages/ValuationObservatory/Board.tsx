@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Drawer } from "antd";
+import { Link } from "@umijs/max";
 import { valuationObservation as api } from "../../services/valuationObservation";
 import type { Task } from "../../types/valuationObservatory";
 import type {
@@ -791,6 +792,15 @@ export default function Board({
                 onReason={(object, tag) => setReason({ object, tag })}
               />
               <Sources value={selected.object.sources} />
+              {selected.object.entity_type === "stock" && selected.snapshot && (
+                <p>
+                  <Link
+                    to={`/decisions/${selected.object.entity_id}?strategy=value&pe_snapshot=${encodeURIComponent(selected.snapshot)}&pe_window=${selected.years}`}
+                  >
+                    查看公司研究与估值对照 →
+                  </Link>
+                </p>
+              )}
               <details>
                 <summary>人工研究配置依据（非动态警报）</summary>
                 <p>

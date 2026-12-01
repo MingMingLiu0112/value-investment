@@ -3,6 +3,7 @@ import { LiveOperatingResearchPanel } from "../../components/LiveOperatingResear
 import { CompanyProfilePanel } from "../../components/CompanyProfilePanel";
 import { OperatingAssumptionDraftPanel } from "../../components/OperatingAssumptionDraftPanel";
 import { FirstResearchInputPanel } from "../../components/FirstResearchInputPanel";
+import { CompanyPeComparison } from "../../components/CompanyPeComparison";
 import { HotspotSampleReview } from "../../components/HotspotSampleReview";
 import { useParams, Link } from "@umijs/max";
 import { CurrentHolding } from "./CurrentHolding";
@@ -1242,6 +1243,7 @@ export default function DecisionDetail() {
       </header>
       {valuePage && (
         <div className="workbench-surface value-tracking-modules" key={id}>
+          <CompanyPeComparison symbol={id} />
           <details id="company-profile">
             <summary>
               <strong>企业画像</strong>　公司靠什么赚钱，适合怎样估值
