@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Card, Select } from "antd";
 import { Link } from "@umijs/max";
 import {
@@ -8,6 +8,9 @@ import {
 } from "../services/api";
 import { useApi } from "../hooks/useApi";
 import { taskFailure } from "./TransparentTaskControls";
+import { valuationObservation } from "../services/valuationObservation";
+import type { IndustryBoard } from "../types/industryBoard";
+import type { Snapshot } from "../types/valuationObservatory";
 
 const modules = [
   ["A", "evidence"],
@@ -65,6 +68,29 @@ export function RuntimeResults({
 }
 
 function CompanyRuntime({ symbol }: { symbol: string }) {
+  const [peBoard, setPeBoard] = useState<IndustryBoard>();
+  const [peOverview, setPeOverview] = useState<Snapshot>();
+  const [peError, setPeError] = useState("");
+  useEffect(() => {
+    const c = new AbortController();
+    Promise.all([
+      valuationObservation.board(8, c.signal),
+      valuationObservation.overview(c.signal),
+    ])
+      .then(([board, overview]) => {
+        if (!c.signal.aborted) {
+          setPeBoard(board);
+          setPeOverview(overview);
+        }
+      })
+      .catch((error) => {
+        if (!c.signal.aborted) setPeError(String(error));
+      });
+    return () => c.abort();
+  }, []);
+  const peStock = peBoard?.tiles
+    .flatMap((tile) => tile.representatives)
+    .find((stock) => stock.entity_id.endsWith(`:${symbol}`));
   const loadFirst = useCallback(
     (signal: AbortSignal) => api.firstResearchInput(symbol, signal),
     [symbol],
@@ -128,6 +154,60 @@ function CompanyRuntime({ symbol }: { symbol: string }) {
   };
   return (
     <>
+      <section aria-label="PE观察运行与研究版本">
+        <h3>PE观察运行与研究版本</h3>
+        {peError && <p role="alert">PE已发布快照读取失败：{peError}</p>}
+        {!peBoard && !peError && <p>读取已有快照与任务，不启动更新。</p>}
+        {peBoard && (
+          <>
+            <p>
+              已发布快照 {peBoard.snapshot_id ?? "无"} · 观察日{" "}
+              {peBoard.as_of_trade_date ?? "未知"} · 最近任务{" "}
+              {peOverview?.latest_task?.task_id ?? "无"} /{" "}
+              {peOverview?.latest_task?.status ?? "无"}
+            </p>
+            <p>
+              本次仅读取缓存。个股：处理{" "}
+              {peBoard.coverage?.stocks?.target ?? "未知"}、有曲线{" "}
+              {peBoard.coverage?.stocks?.with_curve ?? "未知"}、统计达标{" "}
+              {peBoard.coverage?.stocks?.reference_valid ?? "未知"}； 完整行业：
+              {peBoard.coverage?.industries?.reference_valid ?? "未知"}/
+              {peBoard.coverage?.industries?.target ?? "未知"}； 指数：
+              {peBoard.coverage?.indices?.reference_valid ?? "未知"}/
+              {peBoard.coverage?.indices?.target ?? "未知"}。
+            </p>
+            {peOverview?.latest_task?.status === "FAILED" && (
+              <Alert
+                type="warning"
+                message={`最近更新失败：${peOverview.latest_task.error_detail || "原因未返回"}。展示的仍是上次发布快照；不能作当前高低位提醒。`}
+              />
+            )}
+            {peOverview?.latest_task?.latest_published_snapshot_id &&
+              peOverview.latest_task.latest_published_snapshot_id !==
+                peBoard.snapshot_id && (
+                <p role="alert">
+                  最近任务发布的快照与当前展示快照不同，请分别核对。
+                </p>
+              )}
+            <p>
+              {peStock
+                ? `${symbol}：PE ${peStock.pe_ttm ?? peStock.current_pe ?? "未知"}；8年分位 ${peStock.percentile ?? "未知"}%；适用性 ${peStock.applicability?.summary ?? "待核"}。`
+                : `${symbol} 不在固定35股观察范围；原研究入口仍可使用。`}
+            </p>
+            {peStock && peBoard.snapshot_id && (
+              <Link
+                to={`/decisions/${symbol}?strategy=value&pe_snapshot=${encodeURIComponent(peBoard.snapshot_id)}&pe_window=8`}
+              >
+                查看同快照公司研究
+              </Link>
+            )}
+            <p>
+              PE仅是独立研究观察；当前运行记录尚不能证明 B、C、D2、F1、F2
+              消费了这份快照。
+            </p>
+          </>
+        )}
+      </section>
       <Button
         onClick={() => {
           result.retry();
