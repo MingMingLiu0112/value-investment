@@ -1,7 +1,13 @@
 import type { Entity, Point, Task } from "./valuationObservatory";
 export type BoardTag = {
   code: string;
-  category: "VALUATION" | "FUNDAMENTAL" | "DATA" | "USER" | "RESEARCH";
+  category:
+    | "VALUATION"
+    | "FUNDAMENTAL"
+    | "DATA"
+    | "USER"
+    | "RESEARCH"
+    | "APPLICABILITY";
   label: string;
   reason?: string;
   rule?: string;
@@ -11,7 +17,42 @@ export type BoardTag = {
   source_refs?: unknown;
   updated_at?: string;
 };
+export type ApplicabilityStatus =
+  "REFERENCE_OK" | "CAUTION" | "NOT_APPLICABLE" | "UNKNOWN";
+export interface Applicability {
+  status: ApplicabilityStatus;
+  reason_codes: string[];
+  summary?: string;
+  evidence_refs?: unknown;
+  diagnostics?: Record<string, unknown>;
+  rule_version?: string;
+  satisfied_conditions?: string[];
+  missing_evidence?: string[];
+  risk_factors?: string[];
+  policy_evidence_refs?: unknown;
+  limitation?: string;
+}
+export interface RetrospectiveObservation {
+  eligible: boolean;
+  state: string;
+  basis: string;
+  attention_level: string;
+  reason_codes: string[];
+}
+export interface BoardCoverage {
+  target?: number | null;
+  valid?: number | null;
+  with_current_pe?: number | null;
+  with_curve?: number | null;
+  reference_valid?: number | null;
+  retrospective_eligible?: number | null;
+  historical_signal_eligible?: number | null;
+  applicability_counts?: Partial<Record<ApplicabilityStatus, number>>;
+}
 export interface BoardObject extends Entity {
+  applicability?: Applicability;
+  retrospective_observation?: RetrospectiveObservation;
+  historical_signal_eligible?: boolean;
   selection_basis?: {
     selection_reason?: string;
     reviewed_on?: string;
@@ -66,7 +107,7 @@ export interface IndustryBoard {
   years: number;
   tiles: IndustryTile[];
   indices: BoardObject[];
-  coverage: Record<string, Record<string, number | null>>;
+  coverage: Record<string, BoardCoverage>;
   user_overrides?: unknown;
   latest_task?: Task;
   calculation_ms?: number;

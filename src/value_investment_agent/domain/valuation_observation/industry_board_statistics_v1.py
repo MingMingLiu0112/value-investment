@@ -1,4 +1,4 @@
-"""Fixed current-window board statistics, distinct from legacy rolling VO1.
+"""Shared fixed-window and rolling-as-of statistics for valuation observation.
 
 No IO. Calendar endpoints, not acquired rows, define missing weeks. Source
 method and historical availability remain independent of numerical statistics.
@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from .contracts_v1 import months_before
 
-CONTRACT = "industry-board-statistics-v1-120w-3y-prior"
+CONTRACT = "industry-board-statistics-v2-shared-120w-3y-prior"
 TTM_MEASURES = {"TTM", "CONSOLIDATED_PARENT_NETPROFIT_TTM"}
 
 
@@ -110,6 +110,19 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
     lag = sum(d > date.fromisoformat(latest["date"]) and d <= end for d in dates) if latest and calendar_ok else None
     fresh = bool(latest and latest["date"] == as_of and calendar_ok)
     quality = []
+    if method.get('entity_type') == 'stock':
+        try:
+            period = date.fromisoformat((latest or {}).get('earnings_report_period') or '')
+            if period > date.fromisoformat(latest['date']):
+                raise ValueError('future period')
+        except (ValueError, TypeError):
+            quality.append('CURRENT_TTM_PERIOD_OR_VALUE_MISSING')
+    if method.get('currency') != 'CNY' or method.get('amount_unit') != 'CNY':
+        quality.append('CURRENCY_OR_UNIT_CONFLICT')
+    if method.get('scope_conflict') is True:
+        quality.append('CAPITAL_OR_EARNINGS_SCOPE_CONFLICT')
+    if method.get('ordinary_share_earnings_verified') is False:
+        quality.append('ORDINARY_SHARE_EARNINGS_UNVERIFIED')
     if method.get("pit") is not True:
         quality.append("PIT_UNVERIFIED")
     if method.get("pit") is True and method.get("earnings_time_basis") != "ASOF_DISCLOSED":
@@ -127,6 +140,24 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
     state = "NOT_APPLICABLE"
     if valid and std and std>0 and x is not None and not quality:
         state = "BELOW_REFERENCE" if lower>0 and x<lower else "ABOVE_REFERENCE" if x>upper else "WITHIN_REFERENCE"
+    retrospective_reasons = [r for r in quality if r not in {
+        "PIT_UNVERIFIED", "EARNINGS_TIME_BASIS_UNVERIFIED", "FULL_HISTORICAL_INDUSTRY_UNVERIFIED", "ORDINARY_SHARE_EARNINGS_UNVERIFIED"}]
+    if method.get("entity_type") == "industry" and (method.get("coverage_basis") != "COMPLETE"
+            or method.get("taxonomy") != "SW2021" or method.get("membership_basis") not in {
+                "HISTORICAL_EFFECTIVE_MEMBERS", "FIXED_AS_OF_RETROSPECTIVE"}):
+        retrospective_reasons.append("FULL_INDUSTRY_COVERAGE_UNVERIFIED")
+    if not std or std <= 0:
+        retrospective_reasons.append("ZERO_OR_MISSING_STANDARD_DEVIATION")
+    if lower is not None and lower <= 0:
+        retrospective_reasons.append("NON_POSITIVE_LOWER_REFERENCE")
+    if latest is None or latest.get("reason"):
+        retrospective_reasons.append((latest or {}).get("reason") or "MISSING_CURRENT_PE")
+    retrospective_reasons = list(dict.fromkeys(reasons + retrospective_reasons))
+    retrospective_valid = valid and x is not None and not retrospective_reasons
+    retrospective_state = ("BELOW_REFERENCE" if x < lower else "ABOVE_REFERENCE" if x > upper else "WITHIN_REFERENCE") if retrospective_valid else "NOT_APPLICABLE"
+    historical_eligible = valid and x is not None and not quality and not retrospective_reasons
+    if not historical_eligible:
+        state = "NOT_APPLICABLE"
     actual = sorted(d for d in rows if effective <= d <= end)
     return dict(contract_version=CONTRACT, mean=mean if valid else None, stddev=std if valid else None,
         lower=lower, upper=upper, z=(x-mean)/std if valid and std and x is not None else None,
@@ -139,7 +170,11 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
         effective_window={"start":effective.isoformat(),"end":as_of,"end_exclusive":True},
         actual_start=actual[0].isoformat() if actual else None, actual_end=actual[-1].isoformat() if actual else None,
         legal_start=legal_start, reasons=reasons, eligibility_reasons=quality,
-        observation_state=state, current=latest, points=weekly,
+        observation_state=state, historical_signal_eligible=historical_eligible,
+        retrospective_observation=dict(eligible=retrospective_valid,state=retrospective_state,
+            basis="CURRENT_REVISION_RETROSPECTIVE" if method.get("pit") is not True else "ASOF_SOURCE_REFERENCE",
+            attention_level="UNASSESSED",reason_codes=retrospective_reasons),
+        current=latest, points=weekly,
         freshness_status="CURRENT" if fresh else "HISTORICAL_OR_UNVERIFIED", lag_trading_sessions=lag,
         min_valid_weeks=min_weeks,min_history_years=min_years,min_time_coverage=Decimal(min_coverage),ddof=1)
 
@@ -200,13 +235,20 @@ def fundamental_tags(facts, *, as_of, financial=False):
 
 
 REASON_LABELS = {
+    "CURRENCY_OR_UNIT_CONFLICT":"市值与利润的币种或金额单位冲突",
+    "CAPITAL_OR_EARNINGS_SCOPE_CONFLICT":"市值与盈利归属口径冲突",
+    "ORDINARY_SHARE_EARNINGS_UNVERIFIED":"普通股收益调整尚未独立核验；仅作已披露归母口径观察",
+    "ZERO_OR_MISSING_STANDARD_DEVIATION":"标准差为零或缺失，不能形成上下参考区间",
+    "NON_POSITIVE_LOWER_REFERENCE":"下参考线非正，历史分布不支持低位判断",
+    "CURRENT_TTM_PERIOD_OR_VALUE_MISSING":"当前归母TTM金额或报告期缺失",
+
     "CALENDAR_COVERAGE_UNVERIFIED":"交易日历覆盖尚未确认",
     "LEGAL_HISTORY_START_UNKNOWN":"上市日期或序列合法起点待补齐",
     "HISTORY_LESS_THAN_THREE_YEARS":"合法可用历史不足三年",
     "INSUFFICIENT_VALID_WEEKS":"有效历史周样本不足120个",
     "INSUFFICIENT_TIME_COVERAGE":"有效历史周覆盖不足80%或尚不可判定",
     "EARNINGS_MEASURE_UNVERIFIED":"供应商PE盈利期间口径待核",
-    "PIT_UNVERIFIED":"历史当时可得性未验证，禁止高低位判断",
+    "PIT_UNVERIFIED":"历史当时可得性未验证，仅限明确标识的回溯观察",
     "EARNINGS_TIME_BASIS_UNVERIFIED":"利润时间口径未确认为当时已披露",
     "CURRENT_POINT_STALE_OR_UNVERIFIED":"当前值日期过期或未确认交易日",
     "REFERENCE_DISTORTED":"明确异常规则命中，参考线失真待核",

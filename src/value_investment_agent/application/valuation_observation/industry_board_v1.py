@@ -1,7 +1,7 @@
 """Read-only fixed-industry board over one immutable VO1 snapshot.
 
 This module never refreshes providers, changes the representative seed, or stores
-preferences. Numerical defaults intentionally differ from legacy VO1 rolling.
+preferences. Fixed and rolling projections share the same statistical eligibility contract.
 """
 from copy import deepcopy
 import json
@@ -20,6 +20,11 @@ STATUSES = ("VALID", "PE_NOT_APPLICABLE", "INSUFFICIENT_HISTORY", "DATA_MISSING"
 def _coverage(objects, target):
     out = dict(target=target,listed=len(objects),with_current_pe=sum(o["current_pe"] is not None for o in objects),
                with_curve=sum(sum(p.get("pe") is not None for p in o["points"])>1 for o in objects))
+    out.update(reference_valid=sum(bool((o.get('statistics') or {}).get('reference_valid')) for o in objects),
+        retrospective_eligible=sum(bool(o.get('retrospective_observation',{}).get('eligible')) for o in objects),
+        historical_signal_eligible=sum(o.get('historical_signal_eligible') is True for o in objects),
+        applicability_counts={s:sum(o.get('applicability',{}).get('status')==s for o in objects)
+            for s in ('REFERENCE_OK','CAUTION','NOT_APPLICABLE','UNKNOWN')})
     out.update({s.lower():sum(o["data_status"]==s for o in objects) for s in STATUSES})
     return out
 
@@ -36,6 +41,10 @@ class IndustryBoard:
             observation_state="NOT_APPLICABLE",reasons=[],reason=None,tags=[],points=[],method={},sources=[],pit=False,
             latest_point_date=None,comparison_trade_date=snapshot.get("as_of_trade_date"),default_series_id=None,
             available_series=[],snapshot_id=snapshot.get("snapshot_id"),financial_quality_status="NOT_EVALUATED")
+        obj.update(applicability=dict(status='UNKNOWN',summary='适用性待核',reason_codes=['SOURCE_OR_SERIES_MISSING'],
+            evidence_refs=[],rule_version='pe-applicability-v1'),
+            retrospective_observation=dict(eligible=False,state='NOT_APPLICABLE',basis='CURRENT_REVISION_RETROSPECTIVE',
+                attention_level='UNKNOWN',reason_codes=['SOURCE_OR_SERIES_MISSING']),historical_signal_eligible=False)
         entity = next((e for e in snapshot.get("entities",[]) if e.get("entity_type")==kind and e.get("entity_id")==identity),None)
         if entity is None:
             obj["reasons"].append("FULL_INDUSTRY_SERIES_MISSING" if kind=="industry" else "ENTITY_NOT_IN_SNAPSHOT")
@@ -46,6 +55,8 @@ class IndustryBoard:
                 obj["source_failure"]=deepcopy(preflight)
         else:
             obj.update(available_series=deepcopy(entity.get("available_series",[])),default_series_id=entity.get("default_series_id"))
+            if entity.get("source_failure"):
+                obj["source_failure"] = deepcopy(entity["source_failure"])
             sid=obj["default_series_id"]
             if not sid:
                 obj["reasons"].append(entity.get("reason") or "SERIES_NOT_AVAILABLE")
@@ -57,6 +68,9 @@ class IndustryBoard:
                     # references retain their entity binding and hash checks.
                     projected=self.read_model._series_from_verified_snapshot(snapshot,kind,identity,sid,years)
                     stats=projected["board_statistics"]
+                    obj.update(applicability=projected['applicability'],
+                        retrospective_observation=projected['retrospective_observation'],
+                        historical_signal_eligible=projected['historical_signal_eligible'])
                     method=projected["method"]
                     current=stats.get("current") or {}
                     observation=financial_context_observation(projected.get("financial_context"),entity_id=identity,
@@ -93,16 +107,25 @@ class IndustryBoard:
                         obj["observation_state"]="NOT_APPLICABLE"
                         obj["reasons"].append("FULL_INDUSTRY_COVERAGE_UNVERIFIED")
                         obj["covered_sample_pe"]=obj["current_pe"]
-                        obj.update(current_pe=None,pe_ttm=None,percentile=None)
+                        obj.update(current_pe=None,pe_ttm=None,percentile=None,historical_signal_eligible=False)
+                        obj['retrospective_observation'] = dict(eligible=False,state='NOT_APPLICABLE',
+                            basis='COVERAGE_UNVERIFIED',attention_level='UNKNOWN',
+                            reason_codes=['FULL_INDUSTRY_COVERAGE_UNVERIFIED'])
                 except (OSError,ValueError,KeyError,TypeError) as exc:
                     obj.update(data_status="REQUEST_FAILED",observation_state="NOT_APPLICABLE")
                     obj["reasons"].append("SERIES_READ_FAILED: "+str(exc)[:240])
-        if obj["observation_state"] in {"BELOW_REFERENCE","ABOVE_REFERENCE"}:
-            below=obj["observation_state"]=="BELOW_REFERENCE"
-            obj["tags"].append(tag(obj["observation_state"],"VALUATION","低位待研究" if below else "估值偏高",
+        retrospective=obj['retrospective_observation']
+        state=retrospective.get('state')
+        if retrospective.get('eligible') and state in {'BELOW_REFERENCE','ABOVE_REFERENCE'}:
+            below=state=='BELOW_REFERENCE'
+            obj["tags"].append(tag(state,'VALUATION' if obj['applicability']['status']=='REFERENCE_OK' else 'APPLICABILITY',
+                ('回溯低位观察' if below else '回溯高位观察') if obj['applicability']['status']=='REFERENCE_OK' else ('回溯低位·谨慎参照' if below else '回溯高位·谨慎参照'),
                 "当前PE低于历史均值减一个样本标准差。" if below else "当前PE高于历史均值加一个样本标准差。",
                 values={"current_pe":obj["current_pe"],"lower":obj["statistics"]["lower"],"upper":obj["statistics"]["upper"]},
                 period=obj["latest_point_date"],source_refs=obj["sources"],updated_at=obj["latest_point_date"]))
+        obj['tags'].append(tag('PE_APPLICABILITY','APPLICABILITY',obj['applicability']['summary'],
+            '；'.join(obj['applicability']['reason_codes']) or '来源绑定的盈利历史和研究政策支持描述性比较，非投资资格。',
+            values=obj['applicability'].get('diagnostics',{}),source_refs=obj['sources']))
         if obj["data_status"] not in {"VALID","PE_NOT_APPLICABLE"}:
             obj["tags"].append(tag(obj["data_status"],"DATA","数据待补齐","；".join(reason_label(str(x)) for x in obj["reasons"]),updated_at=obj["latest_point_date"]))
         if representative:
@@ -142,7 +165,7 @@ class IndustryBoard:
             reps=[self._entity(snapshot,"stock",r["stock_id"],r["name"],industry_id=i["industry_id"],representative=r,years=years) for r in i["representatives"]]
             stocks.extend(reps)
             counts=dict(fundamental=sum(any(t["category"]=="FUNDAMENTAL" for t in r["tags"]) for r in reps),
-                        low=sum(r["observation_state"]=="BELOW_REFERENCE" for r in reps),high=sum(r["observation_state"]=="ABOVE_REFERENCE" for r in reps))
+                        low=sum(r["retrospective_observation"]["state"]=="BELOW_REFERENCE" for r in reps),high=sum(r["retrospective_observation"]["state"]=="ABOVE_REFERENCE" for r in reps))
             tile.update(industry=whole,representatives=reps,representative_count=len(reps),representative_attention=counts,
                         tags=[tag("REPRESENTATIVES_NEED_REVIEW","FUNDAMENTAL",f"代表股待核{counts['fundamental']}只","仅指代表股，不是行业整体结论。")]
                             if counts["fundamental"] else [],attention=whole["attention"] or any(r["attention"] for r in reps))

@@ -30,14 +30,14 @@ def calendar(start="2020-01-01", end=ASOF):
 
 
 def method(**extra):
-    return dict(dict(earnings_measure="TTM",pit=True,earnings_time_basis="ASOF_DISCLOSED",
+    return dict(dict(currency="CNY",amount_unit="CNY",earnings_measure="TTM",pit=True,earnings_time_basis="ASOF_DISCLOSED",
         capital_basis="A_PRICE_ISSUER_TOTAL_COMMON_SHARES",coverage_basis="COMPLETE",listing_date="2010-01-01",
         source_refs=[{"url":"https://example.test/synthetic-source","sha256":"synthetic"}]),**extra)
 
 
 def points(cal=None):
     dates=(cal or calendar())["dates"]
-    return [dict(date=d,pe=str(10+i%7),market_cap="1000",earnings_ttm="100") for i,d in enumerate(dates)]
+    return [dict(date=d,pe=str(10+i%7),market_cap="1000",earnings_ttm="100",earnings_report_period=str(int(d[:4])-1)+"-12-31") for i,d in enumerate(dates)]
 
 
 @pytest.fixture
@@ -223,11 +223,11 @@ def test_provider_context_tags_real_producer_and_date_financial_guards(project):
     assert stock["selection_basis"]["dynamic_fact"] is False
 
 
-def test_corrupt_object_isolated_and_legacy_rolling_kept(project):
+def test_corrupt_object_isolated_and_rolling_uses_shared_gate(project):
     publish(project,[raw(),raw("SSE:600309")])
     r=ObservationReadModel(project)
     legacy=r.series("stock",STOCK,"snap-test","series-0",3,"ROLLING_ASOF")
-    assert legacy["method"]["statistics_contract_version"]=="vo1-legacy-rolling-104w"
+    assert legacy["method"]["statistics_contract_version"]==CONTRACT
     (r.repo.root/"objects/series-0.json").write_text("{}",encoding="utf-8")
     result=board(project,3)
     assert rep(result)["data_status"]=="REQUEST_FAILED"

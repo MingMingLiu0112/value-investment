@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Drawer } from "antd";
 import { valuationObservation as api } from "../../services/valuationObservation";
-import type { Entity, Task } from "../../types/valuationObservatory";
+import type { Task } from "../../types/valuationObservatory";
 import type {
   IndustryBoard,
   IndustryTile,
   BoardObject,
   BoardTag,
+  ApplicabilityStatus,
 } from "../../types/industryBoard";
 import identities from "./industry-identities.json";
 import { Sources, show, statusLabel } from "./Presentation";
@@ -26,6 +27,68 @@ const states: Record<string, string> = {
 };
 export const boardStatus = (o: BoardObject) =>
   states[o.data_status ?? ""] ?? "数据状态待核";
+export const applicabilityLabels: Record<string, string> = {
+  REFERENCE_OK: "可作历史参照",
+  CAUTION: "谨慎参照",
+  NOT_APPLICABLE: "当前 PE 不适用",
+  UNKNOWN: "适用性待核",
+};
+export const applicabilityLabel = (o: BoardObject) =>
+  applicabilityLabels[o.applicability?.status ?? "UNKNOWN"] ?? "适用性待核";
+export function retrospectiveState(o: BoardObject) {
+  if (o.applicability?.status === "NOT_APPLICABLE") return undefined;
+  return o.retrospective_observation?.eligible === true
+    ? o.retrospective_observation.state
+    : undefined;
+}
+export function retrospectiveLabel(o: BoardObject) {
+  const state = retrospectiveState(o);
+  return (
+    (
+      {
+        BELOW_REFERENCE: "回溯低位观察",
+        ABOVE_REFERENCE: "回溯高位观察",
+        WITHIN_REFERENCE: "回溯区间内",
+        IN_REFERENCE: "回溯区间内",
+      } as Record<string, string>
+    )[state ?? ""] ?? (state ? `回溯位置：${state}` : "回溯观察未启用")
+  );
+}
+export function observationTone(o: BoardObject) {
+  if (
+    o.applicability?.status === "CAUTION" ||
+    o.tags?.some((t) => t.category === "FUNDAMENTAL")
+  )
+    return "caution";
+  if (o.applicability?.status !== "REFERENCE_OK") return "unknown";
+  return retrospectiveState(o) === "BELOW_REFERENCE"
+    ? "low"
+    : retrospectiveState(o) === "ABOVE_REFERENCE"
+      ? "high"
+      : "unknown";
+}
+export function ObservationLabels({
+  object: o,
+  onOpen,
+}: {
+  object: BoardObject;
+  onOpen: () => void;
+}) {
+  return (
+    <div className="vo-observation-labels">
+      <button
+        className={`vo-tag tag-${o.applicability?.status === "CAUTION" ? "caution" : "unknown"}`}
+        onClick={onOpen}
+        title={o.applicability?.summary}
+      >
+        {applicabilityLabel(o)}
+      </button>
+      <button className={`vo-tag tag-${observationTone(o)}`} onClick={onOpen}>
+        {retrospectiveLabel(o)}
+      </button>
+    </div>
+  );
+}
 export const peDisplay = (v: unknown) => {
   const n = numeric(v);
   return n === null ? "—" : n.toFixed(2);
@@ -43,8 +106,14 @@ export function IndexMetrics({ object: o }: { object: BoardObject }) {
 export const percent = (v: unknown) =>
   numeric(v) === null ? "—" : `${Number(v).toFixed(1)}%`;
 export function important(o: BoardObject) {
-  return (o.tags ?? []).some((t) =>
-    ["VALUATION", "FUNDAMENTAL", "USER"].includes(t.category),
+  return (
+    ["BELOW_REFERENCE", "ABOVE_REFERENCE"].includes(
+      retrospectiveState(o) ?? "",
+    ) ||
+    o.applicability?.status === "CAUTION" ||
+    (o.tags ?? []).some((t) =>
+      ["VALUATION", "FUNDAMENTAL", "USER"].includes(t.category),
+    )
   );
 }
 export function filteredTiles(
@@ -53,14 +122,13 @@ export function filteredTiles(
   filter: string,
   sort: string,
   favorites: string[],
+  applicability = "all",
 ) {
   const matches = (o: BoardObject) =>
     filter === "low"
-      ? o.tags?.some((t) => t.category === "VALUATION") &&
-        o.observation_state === "BELOW_REFERENCE"
+      ? retrospectiveState(o) === "BELOW_REFERENCE"
       : filter === "high"
-        ? o.tags?.some((t) => t.category === "VALUATION") &&
-          o.observation_state === "ABOVE_REFERENCE"
+        ? retrospectiveState(o) === "ABOVE_REFERENCE"
         : filter === "fundamental"
           ? o.tags?.some((t) => t.category === "FUNDAMENTAL")
           : filter === "data"
@@ -108,7 +176,19 @@ export function filteredTiles(
           ? starred(t)
           : filter === "focus"
             ? focus(t)
-            : [t.industry, ...t.representatives].some(matches)),
+            : [t.industry, ...t.representatives].some(
+                (o) =>
+                  matches(o) &&
+                  (applicability === "all" ||
+                    (o.applicability?.status ?? "UNKNOWN") === applicability),
+              )),
+    )
+    .filter(
+      (t) =>
+        applicability === "all" ||
+        [t.industry, ...t.representatives].some(
+          (o) => (o.applicability?.status ?? "UNKNOWN") === applicability,
+        ),
     )
     .sort((a, b) => {
       if (sort === "focus")
@@ -135,33 +215,44 @@ function Tags({
   onReason: (o: BoardObject, t: BoardTag) => void;
 }) {
   const tags = [...(object.tags ?? [])]
-    .filter((t) => t.category !== "RESEARCH")
+    .filter(
+      (t) =>
+        t.category !== "RESEARCH" &&
+        t.category !== "VALUATION" &&
+        t.category !== "APPLICABILITY",
+    )
     .sort(
       (a, b) =>
-        (({ FUNDAMENTAL: 0, VALUATION: 1, DATA: 2, USER: 3, RESEARCH: 4 })[
-          a.category
-        ] ?? 5) -
-        ({ FUNDAMENTAL: 0, VALUATION: 1, DATA: 2, USER: 3, RESEARCH: 4 }[
-          b.category
-        ] ?? 5),
+        (({
+          FUNDAMENTAL: 0,
+          VALUATION: 1,
+          DATA: 2,
+          USER: 3,
+          RESEARCH: 4,
+          APPLICABILITY: 0,
+        })[a.category] ?? 5) -
+        ({
+          FUNDAMENTAL: 0,
+          VALUATION: 1,
+          DATA: 2,
+          USER: 3,
+          RESEARCH: 4,
+          APPLICABILITY: 0,
+        }[b.category] ?? 5),
     );
   return (
     <div className="vo-tags">
       {tags.slice(0, 2).map((t, i) => (
         <button
           key={i}
-          className={`vo-tag tag-${t.category.toLowerCase()} ${t.category === "VALUATION" ? (object.observation_state === "BELOW_REFERENCE" ? "tag-low" : "tag-high") : ""}`}
+          className={`vo-tag tag-${t.category.toLowerCase()}`}
           onClick={() => onReason(object, t)}
         >
           {t.category === "FUNDAMENTAL"
             ? "⚠ "
             : t.category === "DATA"
               ? "▧ "
-              : t.category === "VALUATION"
-                ? object.observation_state === "BELOW_REFERENCE"
-                  ? "↓ "
-                  : "↑ "
-                : ""}
+              : ""}
           {t.label}
         </button>
       ))}
@@ -219,7 +310,7 @@ export function IndustryCard({
           {favorites.includes(t.industry_id) ? "★" : "☆"}
         </button>
       </div>
-      {count > 0 && <small>⚑ 代表股关注 {count} 只</small>}
+      {count > 0 && <small>⚑ 代表股需关注 {count} 只</small>}
       <button
         className="vo-industry-metric"
         onClick={() => onOpen(t.industry, t)}
@@ -227,8 +318,12 @@ export function IndustryCard({
         行业整体PE / {percentileLabel(t.industry)}：
         {t.industry.data_status === "VALID"
           ? `${peDisplay(t.industry.current_pe)} / ${percent(t.industry.percentile)}`
-          : "完整行业数据待补齐"}
+          : boardStatus(t.industry)}
       </button>
+      <ObservationLabels
+        object={t.industry}
+        onOpen={() => onOpen(t.industry, t)}
+      />
       <Tags object={t.industry} onReason={onReason} />
       <div className="vo-stock-list">
         {t.representatives.map((s) => (
@@ -260,12 +355,18 @@ export function IndustryCard({
                 {years}年{percentileLabel(s)} <b>{percent(s.percentile)}</b>
               </span>
             </div>
-            <small title={(s.reasons ?? []).join("；")}>{boardStatus(s)}</small>
+            <small title={(s.reasons ?? []).join("；")}>
+              {boardStatus(s)} · {show(s.latest_point_date)}
+            </small>
+            <ObservationLabels object={s} onOpen={() => onOpen(s, t)} />
             <Tags object={s} onReason={onReason} />
             {s.research_mode_label && (
-              <small className="vo-research-tag">
-                研究用途：{s.research_mode_label}
-              </small>
+              <details className="vo-research-tag">
+                <summary title={s.research_mode_label}>
+                  静态研究用途：{s.research_mode_label}
+                </summary>
+                <small>{s.research_mode_label}（非动态风险结论）</small>
+              </details>
             )}
           </div>
         ))}
@@ -311,6 +412,7 @@ export default function Board({
   const [starBusy, setStarBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [applicability, setApplicability] = useState("all");
   const [sort, setSort] = useState("stable");
   const [selected, setSelected] = useState<{
     object: BoardObject;
@@ -427,7 +529,14 @@ export default function Board({
     }
   }
   const tiles = data?.tiles ?? seed;
-  const shown = filteredTiles(tiles, search, filter, sort, favorites);
+  const shown = filteredTiles(
+    tiles,
+    search,
+    filter,
+    sort,
+    favorites,
+    applicability,
+  );
   const shownYears = data?.years ?? years;
   const open = (object: BoardObject, tile?: IndustryTile) =>
     setSelected({
@@ -474,10 +583,31 @@ export default function Board({
           {["stocks", "industries", "indices"].map((k, i) => {
             const c = data?.coverage[k];
             return (
-              <span key={k}>
-                {["个股", "完整行业", "指数"][i]}：有效 {show(c?.valid)} /{" "}
-                {show(c?.target)} · 曲线 {show(c?.with_curve)}
-              </span>
+              <div key={k}>
+                {["个股", "完整行业", "指数"][i]}：回溯可用{" "}
+                {show(c?.retrospective_eligible)} /{[35, 31, 7][i]} · 曲线{" "}
+                {show(c?.with_curve)}
+                <details>
+                  <summary>覆盖与适用性明细</summary>
+                  <p>
+                    有当前数据 {show(c?.with_current_pe)} · 历史统计达标{" "}
+                    {show(c?.reference_valid)} · 历史信号数据资格{" "}
+                    {show(c?.historical_signal_eligible)}
+                  </p>
+                  {Object.entries(applicabilityLabels).map(
+                    ([status, label]) => (
+                      <p key={status}>
+                        {label}：
+                        {show(
+                          c?.applicability_counts?.[
+                            status as ApplicabilityStatus
+                          ],
+                        )}
+                      </p>
+                    ),
+                  )}
+                </details>
+              </div>
             );
           })}
         </div>
@@ -508,6 +638,9 @@ export default function Board({
             <small>
               {boardStatus(o)} · {show(o.latest_point_date)}
             </small>
+            <small>
+              {applicabilityLabel(o)} · {retrospectiveLabel(o)}
+            </small>
           </button>
         ))}
         {!data?.indices.length && <p>指数概览尚未取得，不影响行业身份展示。</p>}
@@ -528,13 +661,25 @@ export default function Board({
             ["all", "全部"],
             ["focus", "重点关注"],
             ["mine", "我的关注"],
-            ["low", "低位待研究"],
-            ["high", "估值偏高"],
+            ["low", "回溯低位观察"],
+            ["high", "回溯高位观察"],
             ["fundamental", "基本面待核"],
             ["data", "数据待补齐"],
           ].map(([v, l]) => (
             <option key={v} value={v}>
               {l}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="筛选适用性"
+          value={applicability}
+          onChange={(e) => setApplicability(e.target.value)}
+        >
+          <option value="all">全部适用性</option>
+          {Object.entries(applicabilityLabels).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
             </option>
           ))}
         </select>
@@ -567,7 +712,8 @@ export default function Board({
         </select>
       </div>
       <p>
-        展示 {shown.length}/31 个行业 ·{" "}
+        搜索与筛选同时满足；高低位、基本面、数据事项与适用性须匹配同一对象；星标及重点关注按行业卡筛选。展示{" "}
+        {shown.length}/31 个行业 ·{" "}
         {shown.reduce(
           (n, t) =>
             n +
@@ -602,7 +748,10 @@ export default function Board({
           <p key={k}>
             {k}：
             {Object.entries(c)
-              .map(([a, b]) => `${a}=${show(b)}`)
+              .map(
+                ([a, b]) =>
+                  `${a}=${typeof b === "object" && b !== null ? JSON.stringify(b) : show(b)}`,
+              )
               .join("；")}
           </p>
         ))}
@@ -677,9 +826,7 @@ export default function Board({
                   ))}
                 </div>
               )}
-              {selected.snapshot &&
-              (selected.object.default_series_id ||
-                selected.object.available_series?.length) ? (
+              {selected.snapshot ? (
                 renderDetail(selected.object, selected.snapshot, selected.years)
               ) : (
                 <p>该对象尚无可读取的完整序列；已列出身份不代表已完成估值。</p>

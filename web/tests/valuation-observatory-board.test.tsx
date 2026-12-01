@@ -56,7 +56,15 @@ it("keeps industry result separate from representative valuation and supports co
     ...tiles[0].representatives[0],
     current_pe: "10",
     percentile: "8",
-    observation_state: "BELOW_REFERENCE",
+    observation_state: "NOT_APPLICABLE",
+    applicability: { status: "REFERENCE_OK", reason_codes: [] },
+    retrospective_observation: {
+      eligible: true,
+      state: "BELOW_REFERENCE",
+      basis: "CURRENT_REVISION_RETROSPECTIVE",
+      attention_level: "REFERENCE_OK",
+      reason_codes: [],
+    },
     tags: [
       { code: "LOW", category: "VALUATION", label: "低位待研究" },
       { code: "CASH", category: "FUNDAMENTAL", label: "现金流待核" },
@@ -74,8 +82,8 @@ it("keeps industry result separate from representative valuation and supports co
       years={8}
     />,
   );
-  expect(html).toContain("完整行业数据待补齐");
-  expect(html).toContain("低位待研究");
+  expect(html).toContain("数据待补齐");
+  expect(html).toContain("回溯低位观察");
   expect(html).toContain("现金流待核");
   expect(filteredTiles([tile], "", "low", "stable", [])).toHaveLength(1);
 });

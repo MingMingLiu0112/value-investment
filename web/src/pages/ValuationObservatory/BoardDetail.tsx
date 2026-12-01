@@ -4,7 +4,8 @@ import type { BoardObject, IndustryBoard } from "../../types/industryBoard";
 import type { Detail, Series } from "../../types/valuationObservatory";
 import { valuationObservation as api } from "../../services/valuationObservation";
 import Trend from "./Trend";
-import { Dividends, Sources, downloadSeries, show } from "./Presentation";
+import { applicabilityLabel, retrospectiveLabel, percent } from "./Board";
+import { Dividends, Sources, show } from "./Presentation";
 export function findObject(board: IndustryBoard, id: string, type: string) {
   return [
     ...board.indices,
@@ -28,6 +29,9 @@ export function boardSeries(
     (rawMatches ? raw!.points : []).map((p) => [p.date, p]),
   );
   return {
+    applicability: object.applicability,
+    retrospective_observation: object.retrospective_observation,
+    historical_signal_eligible: object.historical_signal_eligible,
     identity: {
       snapshot_id: snapshot,
       entity_id: object.entity_id,
@@ -39,17 +43,27 @@ export function boardSeries(
       window_years: years,
       band_mode: "CURRENT_WINDOW_FIXED",
       statistics_contract_version: stats.contract_version,
+      research_mode_label: object.research_mode_label,
+      research_scope: "静态研究用途，非动态风险结论",
+      purpose: "当前修订口径下的回溯参照，不代表历史当时可得信号",
+      action: "no_order",
     },
     coverage: {
       actual_start: stats.actual_start,
       actual_end: stats.actual_end,
       valid_positive_pe_points: stats.valid_weeks,
       expected_points: stats.expected_weeks,
+      time_coverage: stats.coverage,
+      reference_valid: stats.reference_valid,
     },
     summary: {
       latest_pe: object.current_pe,
       latest_point_date: object.latest_point_date,
       mean: valid ? stats.mean : null,
+      stddev: valid ? stats.stddev : null,
+      observed_band_coverage: stats.observed_band_coverage,
+      comparison_trade_date: object.comparison_trade_date,
+      observation_state: object.observation_state,
       lower: valid ? stats.lower : null,
       upper: valid ? stats.upper : null,
       percentile_midrank:
@@ -70,6 +84,264 @@ export function boardSeries(
       };
     }),
   };
+}
+export const reasonLabels: Record<string, string> = {
+  ADJUSTED_EARNINGS_REVIEW: "扣非盈利下降或转亏，需核查持续性",
+  CASH_FLOW_REVIEW: "经营现金流与盈利表现需对照核查",
+  PROFIT_BASIS_REVIEW: "归母与扣非利润方向背离，需核查一次性损益",
+  RESTRUCTURING_REVIEW: "重大重组影响历史可比性",
+  INVALID_CAPITAL_INPUT: "价格、市值或股本输入无效",
+  INVALID_EARNINGS_INPUT: "利润输入无效",
+  MISSING_OR_INVALID_PE: "PE缺失或数值无效",
+  FULL_INDUSTRY_SERIES_MISSING: "完整行业序列缺失，代表股不能替代",
+  ENTITY_NOT_IN_SNAPSHOT: "当前快照缺少该对象",
+  SERIES_NOT_AVAILABLE: "当前对象序列不可用",
+  CALENDAR_COVERAGE_UNVERIFIED: "交易日历覆盖尚未核验",
+  LEGAL_HISTORY_START_UNKNOWN: "合法历史起点待核验",
+  HISTORY_LESS_THAN_THREE_YEARS: "合法历史不足三年",
+  EARNINGS_MEASURE_UNVERIFIED: "利润计算口径待核验",
+  INVALID_PROFIT_PERIOD_EXCLUDED: "非法/未来利润期间已排除",
+  SAME_DATE_PROFIT_CONFLICT: "同日同期间利润冲突待核",
+  CURRENCY_OR_UNIT_CONFLICT: "币种/单位冲突",
+  ORDINARY_SHARE_EARNINGS_UNVERIFIED: "普通股利润权益范围尚未核验",
+  PIT_UNVERIFIED: "历史当时可得的数据版本尚未核验",
+  EARNINGS_TIME_BASIS_UNVERIFIED: "利润可用时间口径尚未核验",
+  CURRENT_POINT_STALE_OR_UNVERIFIED: "当前点已过期或时效未核验",
+  REFERENCE_DISTORTED: "历史参考区间存在严重失真",
+  DATA_QUALITY_UNVERIFIED: "数据质量尚未核验",
+  FULL_HISTORICAL_INDUSTRY_UNVERIFIED: "完整历史行业成员口径尚未核验",
+  FULL_INDUSTRY_COVERAGE_UNVERIFIED: "完整行业覆盖尚未核验",
+  ZERO_OR_MISSING_STANDARD_DEVIATION: "标准差为零或缺失",
+  NON_POSITIVE_LOWER_REFERENCE: "下参考线非正",
+  NON_POSITIVE_EARNINGS: "当前 TTM 利润非正，PE 比较不适用",
+  CAPITAL_OR_EARNINGS_SCOPE_CONFLICT: "资本或盈利口径冲突",
+  CURRENT_TTM_PERIOD_OR_VALUE_MISSING: "当前 TTM 数值或对应财报期间缺失",
+  SOURCE_REFS_MISSING: "缺少原始来源证据",
+  SOURCE_OR_SERIES_MISSING: "缺少来源或估值序列",
+  INSUFFICIENT_UNIQUE_PROFIT_PERIODS: "去重后的独立盈利期间不足",
+  BUSINESS_COMPARABILITY_POLICY_UNAVAILABLE: "缺少有来源的经营可比性研究依据",
+  FINANCIAL_CONTEXT_UNAVAILABLE: "财务背景尚未完成核验",
+  CYCLICAL_OR_CAPITAL_INTENSIVE_REVIEW_REQUIRED:
+    "静态政策提示：需核查盈利周期或资本密集特征及盈利持续性",
+  CYCLICAL_EARNINGS_REVIEW_REQUIRED: "需核查盈利周期及盈利持续性",
+  SPECIAL_RESEARCH_POLICY_REVIEW_REQUIRED:
+    "静态政策提示：需核查特殊财务或业务口径",
+  HISTORICAL_NON_POSITIVE_EARNINGS: "历史存在非正盈利期间",
+  NEAR_BREAKEVEN_EARNINGS: "利润接近盈亏平衡，参考区间可能失真",
+  LARGE_HISTORICAL_EARNINGS_RANGE: "历史正利润波动范围较大",
+  PROFIT_PERIOD_REVISION_CONFLICT: "同一财报期存在利润修订差异",
+  KNOWN_BUSINESS_CHANGE: "已有业务变化证据，需核查变化前后可比性",
+  WINDOW_POSITION_CONFLICT: "不同合格窗口出现高低位判断冲突",
+  SOURCE_BOUND_CURRENT_TTM: "当前 TTM 已绑定来源",
+  UNIQUE_PERIOD_EARNINGS_HISTORY: "历史盈利按唯一财报期取样",
+  SOURCED_RESEARCH_POLICY: "研究政策有来源依据",
+  NON_PIT_SERIES: "非历史当时可得的数据版本",
+  DATA_STALE: "数据过期，当前提醒停止",
+  MISSING_CURRENT_PE: "缺少当前 PE",
+  INSUFFICIENT_HISTORY: "历史样本不足",
+  INSUFFICIENT_VALID_WEEKS: "有效周数不足",
+  INSUFFICIENT_TIME_COVERAGE: "历史时间覆盖不足",
+  NON_POSITIVE_LOWER_BOUND: "下参考线非正，参考区间不可用",
+  ZERO_STDDEV: "标准差为零，参考区间不可用",
+};
+export const reasonText = (code: string) =>
+  reasonLabels[code] ??
+  (/^[A-Z][A-Z0-9_ :.-]+$/.test(code) ? `待核验原因（${code}）` : code);
+export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
+  const a = o.applicability;
+  const d = a?.diagnostics ?? {};
+  const windows =
+    d.windows && typeof d.windows === "object"
+      ? (d.windows as Record<string, Record<string, unknown>>)
+      : {};
+  const policy =
+    d.warning_policy && typeof d.warning_policy === "object"
+      ? (d.warning_policy as Record<string, unknown>)
+      : {};
+  const reasons = (codes?: string[]) =>
+    codes?.length ? (
+      <ul>
+        {codes.map((code) => (
+          <li key={code}>{reasonText(code)}</li>
+        ))}
+      </ul>
+    ) : (
+      <p>未返回具体条目，不视为核验通过。</p>
+    );
+  return (
+    <section aria-label="适用性与研究用途">
+      <h3>
+        {applicabilityLabel(o)} · {retrospectiveLabel(o)}
+      </h3>
+      <p>{a?.summary ?? "尚未返回适用性依据"}</p>
+      {reasons(a?.reason_codes)}
+      <p>
+        当前修订口径下的回溯参照，不代表历史当时可得信号。历史信号数据资格：
+        {o.historical_signal_eligible === true
+          ? "具备（不代表策略有效或胜率已验证）"
+          : o.historical_signal_eligible === false
+            ? "不具备"
+            : "待核验"}
+        。action=no_order。
+      </p>
+      <p>
+        当前 PE {show(o.current_pe)} · 回溯分位 {percent(o.percentile)}；TTM
+        利润历史位置 {percent(d.earnings_percentile)}
+        （利润高分位不等于周期见顶）。
+      </p>
+      <p>
+        当前 TTM {show(d.current_ttm)}；独立财报期{" "}
+        {show(d.unique_profit_periods)}；非正盈利期{" "}
+        {show(d.non_positive_periods)}；当前利润 / 历史正利润中位数{" "}
+        {show(d.current_to_positive_median)}。
+      </p>
+      <details>
+        <summary>已满足条件、风险因素和缺失证据</summary>
+        <h4>已满足条件</h4>
+        {reasons(a?.satisfied_conditions)}
+        <h4>风险与政策提示</h4>
+        {reasons(a?.risk_factors)}
+        <h4>缺失证据</h4>
+        {reasons(a?.missing_evidence)}
+        <h4>回溯观察限制</h4>
+        {reasons(o.retrospective_observation?.reason_codes)}
+        <p>
+          口径 {show(o.retrospective_observation?.basis)}；规则版本{" "}
+          {show(a?.rule_version)}。
+        </p>
+        <Sources value={a?.evidence_refs} />
+        <p>
+          静态政策依据：{JSON.stringify(a?.policy_evidence_refs ?? [])}
+          ；静态研究政策不构成当前风险事实。
+        </p>
+      </details>
+      <details>
+        <summary>窗口敏感性与工程警示参数</summary>
+        {Object.keys(windows).length ? (
+          <div className="vo-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>窗口</th>
+                  <th>统计资格</th>
+                  <th>历史位置</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(windows).map(([year, w]) => (
+                  <tr key={year}>
+                    <td>{year}年</td>
+                    <td>{w.eligible === true ? "达标" : "未达标"}</td>
+                    <td>
+                      {(
+                        {
+                          BELOW_REFERENCE: "回溯低位",
+                          ABOVE_REFERENCE: "回溯高位",
+                          WITHIN_REFERENCE: "区间内",
+                        } as Record<string, string>
+                      )[String(w.state)] ?? "未形成有效位置"}
+                    </td>
+                    <td>{JSON.stringify(w)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p>各窗口诊断尚未返回，不自动选择有利窗口。</p>
+        )}
+        <p>
+          工程警示参数（不是黄阳原文公式或行业标准）：版本{" "}
+          {show(policy.version)}；近零利润 / 正利润中位数阈值{" "}
+          {show(policy.near_zero_to_median)}；最少独立财报期{" "}
+          {show(policy.min_unique_profit_periods)}；正利润极值比阈值{" "}
+          {show(policy.positive_profit_range_warning)}。
+        </p>
+        <p>
+          已知业务变化（日期和来源按原始证据）：
+          {JSON.stringify(d.business_changes ?? [])}
+        </p>
+        <Sources value={d.business_changes} />
+        <details>
+          <summary>原始诊断与证据引用</summary>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {JSON.stringify(a, null, 2)}
+          </pre>
+        </details>
+      </details>
+    </section>
+  );
+}
+export function boardCsv(s: Series) {
+  const metadata = {
+    ...s.identity,
+    window_years: s.method.window_years,
+    band_mode: s.method.band_mode,
+    data_date: s.summary.latest_point_date,
+    purpose: s.method.purpose,
+    action: "no_order",
+    applicability: s.applicability?.status ?? "UNKNOWN",
+    applicability_summary: s.applicability?.summary,
+    applicability_reasons: s.applicability?.reason_codes
+      .map(reasonText)
+      .join("；"),
+    applicability_evidence: s.applicability?.evidence_refs,
+    applicability_diagnostics: s.applicability?.diagnostics,
+    applicability_rule_version: s.applicability?.rule_version,
+    retrospective_observation: s.retrospective_observation,
+    historical_signal_eligible: s.historical_signal_eligible,
+    statistics: s.summary,
+    coverage: s.coverage,
+    method: s.method,
+  };
+  const columns = [
+    "date",
+    "pe",
+    "market_cap",
+    "earnings_ttm",
+    "mean",
+    "lower",
+    "upper",
+    "reason_code",
+    "point_evidence_id",
+  ] as const;
+  const cell = (value: unknown) => {
+    let text =
+      value == null
+        ? ""
+        : typeof value === "object"
+          ? JSON.stringify(value)
+          : String(value);
+    if (/^[=+@\t\r]/.test(text) || (/^-/.test(text) && !/^-[\d.]+$/.test(text)))
+      text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  };
+  return (
+    "\ufeff" +
+    [
+      [...Object.keys(metadata), ...columns],
+      ...s.points.map((p) => [
+        ...Object.values(metadata),
+        ...columns.map((k) => p[k]),
+      ]),
+      ...(s.points.length
+        ? []
+        : [[...Object.values(metadata), ...columns.map(() => "")]]),
+    ]
+      .map((row) => row.map(cell).join(","))
+      .join("\r\n")
+  );
+}
+function downloadBoardSeries(s: Series) {
+  const url = URL.createObjectURL(
+    new Blob([boardCsv(s)], { type: "text/csv;charset=utf-8" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `valuation-${s.identity.entity_id.replace(/[^\w-]/g, "_")}-${s.method.window_years}y.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function CurrentBasis({ object: o }: { object: BoardObject }) {
   const b = o.current_basis ?? {};
@@ -281,8 +553,9 @@ export default function BoardDetail({
       {error && <p role="alert">{error}</p>}
       <p>
         实际历史：{show(stats.actual_start)} 至 {show(stats.actual_end)} ·
-        有效周 {show(stats.valid_weeks)} / 应有周 {show(stats.expected_weeks)} ·
-        最新点 {show(view.object.latest_point_date)}
+        时间覆盖 {show(stats.coverage)} · 有效周 {show(stats.valid_weeks)} /
+        应有周 {show(stats.expected_weeks)} · 最新点{" "}
+        {show(view.object.latest_point_date)}
       </p>
       <p>
         截至当前的历史参考，当前点不计入样本。均值 {show(stats.mean)}；标准差{" "}
@@ -295,18 +568,61 @@ export default function BoardDetail({
           {(view.object.reasons ?? []).join("；") || "统计门槛或输入口径待核"}。
         </p>
       )}
-      <CurrentBasis object={view.object} />
+      <ApplicabilityDetails object={view.object} />
+      {view.object.entity_type === "stock" ? (
+        <CurrentBasis object={view.object} />
+      ) : (
+        <section>
+          <h3>
+            {view.object.entity_type === "industry"
+              ? "行业独立估值与成员口径"
+              : "指数来源与方法"}
+          </h3>
+          <p>{(view.object.reasons ?? []).map(reasonText).join("；")}</p>
+          <p>
+            成员方法：
+            {view.object.method?.membership_basis ===
+            "FIXED_AS_OF_RETROSPECTIVE"
+              ? "当前成分回溯组合，非历史行业信号"
+              : view.object.method?.membership_basis ===
+                  "HISTORICAL_EFFECTIVE_MEMBERS"
+                ? "历史生效成分，仍需独立核查 PIT"
+                : show(view.object.method?.membership_basis)}
+            ；覆盖 {show(view.object.method?.coverage_basis)}。
+          </p>
+          <p>
+            整体法为 Σ市值 /
+            ΣTTM利润，代表股不能代替完整行业；缺成员利润不能按零处理。供应商指标按自身公式解释，未核验不改名
+            PE_TTM。
+          </p>
+          <Sources value={view.object.sources} />
+          <details>
+            <summary>来源、成员、亏损处理及缺口原始说明</summary>
+            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {JSON.stringify(
+                {
+                  method: view.object.method,
+                  source_failure: view.object.source_failure,
+                  coverage: view.object.coverage,
+                },
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        </section>
+      )}
       <Trend series={s} onEvidence={onEvidence} />
       <Trend series={s} field="market_cap" onEvidence={onEvidence} />
       <Trend series={s} field="earnings_ttm" onEvidence={onEvidence} />
-      <button disabled={!s.points.length} onClick={() => downloadSeries(s)}>
-        导出当前真实序列 CSV
+      <button onClick={() => downloadBoardSeries(s)}>
+        导出当前窗口数据与说明 CSV
       </button>
       <details>
         <summary>计算依据与运行步骤</summary>
         <p>
-          数据读取 → TTM → PE → 历史参考 →
-          关注标识。以下只显示后端已返回的状态，未核验不视为完成。
+          行情与财报 → TTM桥接和PE → 计算与覆盖检查 → 历史位置与适用性 →
+          回溯研究提醒；历史当时可得性另行检查，满足才可开展历史信号研究，否则保留回溯用途。以下只显示后端已返回的状态，未核验不视为完成。
         </p>
         <p>{(view.object.reasons ?? []).join("；")}</p>
         <p>财报及公告依据在点位证据中；供应商仅PE不能据此反推财报。</p>
@@ -316,6 +632,10 @@ export default function BoardDetail({
               method: view.object.method,
               statistics: stats,
               pit: view.object.pit,
+              applicability: view.object.applicability,
+              retrospective_observation: view.object.retrospective_observation,
+              historical_signal_eligible:
+                view.object.historical_signal_eligible,
             },
             null,
             2,

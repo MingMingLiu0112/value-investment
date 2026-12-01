@@ -1,3 +1,4 @@
+import type { Applicability, RetrospectiveObservation } from "./industryBoard";
 export type EntityType = "stock" | "industry" | "index";
 export type BandMode = "CURRENT_WINDOW_FIXED" | "ROLLING_ASOF";
 export interface Entity {
@@ -25,6 +26,9 @@ export interface Point {
   reason_code?: string;
 }
 export interface Series {
+  applicability?: Applicability;
+  retrospective_observation?: RetrospectiveObservation;
+  historical_signal_eligible?: boolean;
   identity: Identity;
   method: Record<string, unknown>;
   coverage: Record<string, unknown>;

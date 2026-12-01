@@ -154,7 +154,7 @@
   gap: 12px;
   align-items: center;
 }
-.vo-board-progress span {
+.vo-board-progress > div {
   font-size: 13px;
 }
 .vo-index-strip {
@@ -345,8 +345,44 @@
   padding: 2px 0;
 }
 .vo .vo-tile .vo-research-tag {
-  display: none;
+  display: block;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.vo-observation-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.vo .tag-caution {
+  background: #fff0d9;
+  color: #9e5911;
+}
+.vo .tag-unknown {
+  background: #eee;
+  color: #666;
+}
+.vo .vo-board-progress > div {
+  min-width: 0;
+}
+.vo-reference-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.vo-reference-legend i {
+  display: inline-block;
+  width: 24px;
+  margin-right: 4px;
+  vertical-align: middle;
 }
 .vo .vo-tile footer {
   margin-top: 5px;
+}
+
+.vo-research-tag summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }

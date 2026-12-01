@@ -1,0 +1,7 @@
+{
+ "version":"pe-applicability-policy-v1",
+ "scope":"STATIC_RESEARCH_WARNINGS_NOT_CURRENT_CYCLE_FACTS",
+ "cycle_review_industries":["SW2021:L1:220000","SW2021:L1:230000","SW2021:L1:240000","SW2021:L1:430000","SW2021:L1:610000","SW2021:L1:640000","SW2021:L1:740000","SW2021:L1:750000"],
+ "reason":"商品价格、价差、资产与资本开支周期可能影响利润分母；仅要求核查，不推断当前处于周期顶底。",
+ "action":"no_order"
+}

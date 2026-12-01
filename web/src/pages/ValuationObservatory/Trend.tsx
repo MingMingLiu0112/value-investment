@@ -1,6 +1,11 @@
 import { chartTime, formatShanghaiChartTime } from "../../utils/chartTime";
 import React, { useEffect, useRef, useState } from "react";
-import { createChart, LineSeries, type Time } from "lightweight-charts";
+import {
+  createChart,
+  LineSeries,
+  LineStyle,
+  type Time,
+} from "lightweight-charts";
 import type { Point, Series } from "../../types/valuationObservatory";
 export function numeric(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -41,6 +46,11 @@ export function segments(points: Point[], field: keyof Point) {
   if (current.length) groups.push(current);
   return groups;
 }
+export const referenceStyles = {
+  mean: { label: "历史均值", color: "#956328", lineStyle: LineStyle.Solid },
+  lower: { label: "下参考线", color: "#397ca4", lineStyle: LineStyle.Dashed },
+  upper: { label: "上参考线", color: "#8657a3", lineStyle: LineStyle.Dashed },
+};
 export default function Trend({
   series,
   onEvidence,
@@ -67,11 +77,16 @@ export default function Trend({
       layout: { textColor: "#71343b", background: { color: "#fffaf9" } },
       timeScale: { timeVisible: false },
     });
-    const draw = (key: keyof Point, color: string) => {
+    const draw = (
+      key: keyof Point,
+      color: string,
+      lineStyle: LineStyle = LineStyle.Solid,
+    ) => {
       const groups = segments(series.points, key);
       for (const [index, group] of groups.entries()) {
         const line = chart.addSeries(LineSeries, {
           color,
+          lineStyle,
           lineWidth: 2,
           pointMarkersVisible: group.length === 1,
           priceLineVisible: false,
@@ -93,9 +108,10 @@ export default function Trend({
     draw(field, "#b4233a");
     if (field === "pe" && bands) {
       if (series.method.band_mode === "ROLLING_ASOF") {
-        draw("mean", "#956328");
-        draw("lower", "#ba969b");
-        draw("upper", "#ba969b");
+        for (const key of ["mean", "lower", "upper"] as const) {
+          const style = referenceStyles[key];
+          draw(key, style.color, style.lineStyle);
+        }
       } else {
         const line = chart.addSeries(LineSeries, {
           color: "transparent",
@@ -103,14 +119,15 @@ export default function Trend({
           priceLineVisible: false,
         });
         line.setData(segments(series.points, "pe").flat());
-        for (const key of ["mean", "lower", "upper"]) {
+        for (const key of ["mean", "lower", "upper"] as const) {
           const price = numeric(series.summary[key]);
           if (price !== null)
             line.createPriceLine({
               price,
-              color: "#956328",
+              color: referenceStyles[key].color,
+              lineStyle: referenceStyles[key].lineStyle,
               lineWidth: 1,
-              title: key,
+              title: referenceStyles[key].label,
             });
         }
       }
@@ -166,10 +183,30 @@ export default function Trend({
       )}
       <p>
         {field === "pe"
-          ? "红线为 PE 原值，棕线为均值，浅色线为上下参考线。"
+          ? "红色实线为 PE 原值。参考线为描述统计，不代表必然回归。"
           : "红线为对应金额，TTM 利润为报表累计值桥接结果。"}
         缺少整周观测时断线；不据此判定交易日历缺失。
       </p>
+      {field === "pe" && bands && (
+        <div className="vo-reference-legend" aria-label="参考线图例">
+          {(Object.keys(referenceStyles) as (keyof typeof referenceStyles)[])
+            .filter((key) =>
+              series.method.band_mode === "ROLLING_ASOF"
+                ? segments(series.points, key).length > 0
+                : numeric(series.summary[key]) !== null,
+            )
+            .map((key) => (
+              <span key={key}>
+                <i
+                  style={{
+                    borderTop: `2px ${referenceStyles[key].lineStyle === LineStyle.Solid ? "solid" : "dashed"} ${referenceStyles[key].color}`,
+                  }}
+                />
+                {referenceStyles[key].label}
+              </span>
+            ))}
+        </div>
+      )}
       <div ref={ref} data-valuation-chart={field} />
     </section>
   );
