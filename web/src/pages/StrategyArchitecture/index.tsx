@@ -15,6 +15,7 @@ import {
 } from "../../config/strategyArchitecture.v1";
 import "./architecture.css";
 import { ModuleRuntimePanel } from "../../components/ModuleRuntimePanel";
+import { ValuationObservationProgress } from "../../components/ValuationObservationProgress";
 
 const deliveryLabels = {
   COMPLETE: "可独立交付",
@@ -701,22 +702,7 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
         </>
       )}
       {strategy === "value" && <ModuleRuntimePanel />}
-      {strategy === "value" && (
-        <Card title="VO1 · 高股息与估值观察台（独立扩展）">
-          <Tag color="green">个股金额曲线已实机验收</Tag>
-          <p>
-            截至 2026-11-30，招商银行市值 10,589.81 亿元，归母 TTM 利润 1,528.85
-            亿元。两张图各有 411 个周观测点，已在本机 8001 验证绘图和刷新恢复。
-          </p>
-          <p>
-            市值以 A 股收盘价乘总股本核对，TTM 利润用报表累计归母利润计算。
-            高股息榜单、行业及七指数的完整历史覆盖仍待补齐。
-          </p>
-          <Link to="/strategy/value/valuation">
-            查看真实数据、来源与运行进度
-          </Link>
-        </Card>
-      )}
+      {strategy === "value" && <ValuationObservationProgress />}
       {strategy === "hotspot" && <DualStrategySelection mode="hotspot" />}
       <details open={strategy !== "value"}>
         <summary>流程关系与历史审查说明</summary>
