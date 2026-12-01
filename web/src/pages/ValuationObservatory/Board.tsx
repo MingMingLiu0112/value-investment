@@ -545,6 +545,39 @@ export default function Board({
     applicability,
   );
   const shownYears = data?.years ?? years;
+  // A drawer opened while the cached board is loading must follow the published
+  // object once it arrives; the seed only supplies fixed identities.
+  const selectedTile =
+    selected && !selected.snapshot && data?.years === selected.years
+      ? data.tiles.find(
+          (tile) =>
+            tile.industry_id === selected.tile?.industry_id ||
+            tile.industry.entity_id === selected.object.entity_id ||
+            tile.representatives.some(
+              (stock) => stock.entity_id === selected.object.entity_id,
+            ),
+        )
+      : undefined;
+  const selectedObject =
+    selectedTile && selected
+      ? selectedTile.industry.entity_id === selected.object.entity_id
+        ? selectedTile.industry
+        : (selectedTile.representatives.find(
+            (stock) => stock.entity_id === selected.object.entity_id,
+          ) ?? selected.object)
+      : selected?.object;
+  const selectedView =
+    selected && selectedObject
+      ? {
+          ...selected,
+          object: selectedObject,
+          tile: selectedTile ?? selected.tile,
+          snapshot:
+            selected.snapshot ??
+            (data?.years === selected.years ? data.snapshot_id : null),
+          years: selected.years,
+        }
+      : undefined;
   const open = (object: BoardObject, tile?: IndustryTile) =>
     setSelected({
       object,
@@ -769,81 +802,92 @@ export default function Board({
         </p>
       </details>
       <Drawer
-        open={!!selected}
+        open={!!selectedView}
         width={900}
-        title={selected?.object.name}
+        title={selectedView?.object.name}
         onClose={() => setSelected(undefined)}
         destroyOnClose
       >
-        {selected && (
+        {selectedView && (
           <>
             <div className="vo">
               <p>
-                {boardStatus(selected.object)} ·{" "}
-                {(selected.object.reasons ?? []).join("；")}
+                {boardStatus(selectedView.object)} ·{" "}
+                {(selectedView.object.reasons ?? []).join("；")}
               </p>
-              <p>{selected.object.valuation_guidance}</p>
+              <p>{selectedView.object.valuation_guidance}</p>
               <p>
-                研究用途：{show(selected.object.research_mode_label)}
+                研究用途：{show(selectedView.object.research_mode_label)}
                 （非动态风险结论）
               </p>
               <Tags
-                object={selected.object}
+                object={selectedView.object}
                 onReason={(object, tag) => setReason({ object, tag })}
               />
-              <Sources value={selected.object.sources} />
-              {selected.object.entity_type === "stock" && selected.snapshot && (
-                <p>
-                  <Link
-                    to={`/decisions/${selected.object.entity_id.split(":")[1]}?strategy=value&pe_snapshot=${encodeURIComponent(selected.snapshot)}&pe_window=${selected.years}`}
-                  >
-                    查看公司研究与估值对照 →
-                  </Link>
-                </p>
-              )}
+              <Sources value={selectedView.object.sources} />
+              {selectedView.object.entity_type === "stock" &&
+                selectedView.snapshot && (
+                  <p>
+                    <Link
+                      to={`/decisions/${selectedView.object.entity_id.split(":")[1]}?strategy=value&pe_snapshot=${encodeURIComponent(selectedView.snapshot)}&pe_window=${selectedView.years}`}
+                    >
+                      查看公司研究与估值对照 →
+                    </Link>
+                  </p>
+                )}
               <details>
                 <summary>人工研究配置依据（非动态警报）</summary>
                 <p>
-                  {selected.object.selection_basis?.selection_reason ??
+                  {selectedView.object.selection_basis?.selection_reason ??
                     "配置理由未返回"}
                 </p>
                 <p>
-                  评审日期：{show(selected.object.selection_basis?.reviewed_on)}
+                  评审日期：
+                  {show(selectedView.object.selection_basis?.reviewed_on)}
                 </p>
-                <Sources value={selected.object.selection_basis?.sources} />
+                <Sources value={selectedView.object.selection_basis?.sources} />
                 <p>
-                  {selected.object.selection_basis?.latest_review_note_scope}
+                  {
+                    selectedView.object.selection_basis
+                      ?.latest_review_note_scope
+                  }
                 </p>
-                {selected.object.selection_basis?.latest_review_notes?.map(
+                {selectedView.object.selection_basis?.latest_review_notes?.map(
                   (n, i) => (
                     <p key={i}>{n}</p>
                   ),
                 )}
               </details>
-              {selected.tile && (
+              {selectedView.tile && (
                 <div className="vo-controls">
                   <button
                     onClick={() =>
                       setSelected({
-                        ...selected,
-                        object: selected.tile!.industry,
+                        ...selectedView,
+                        object: selectedView.tile!.industry,
                       })
                     }
                   >
                     行业整体
                   </button>
-                  {selected.tile.representatives.map((s) => (
+                  {selectedView.tile.representatives.map((s) => (
                     <button
                       key={s.entity_id}
-                      onClick={() => setSelected({ ...selected, object: s })}
+                      onClick={() =>
+                        setSelected({ ...selectedView, object: s })
+                      }
                     >
                       {s.name}
                     </button>
                   ))}
                 </div>
               )}
-              {selected.snapshot ? (
-                renderDetail(selected.object, selected.snapshot, selected.years)
+              {selectedView.snapshot ? (
+                renderDetail(
+                  selectedView.object,
+                  selectedView.snapshot,
+                  selectedView.years,
+                )
               ) : (
                 <p>该对象尚无可读取的完整序列；已列出身份不代表已完成估值。</p>
               )}

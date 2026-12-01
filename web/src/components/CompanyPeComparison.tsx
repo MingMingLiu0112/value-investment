@@ -3,6 +3,17 @@ import { Link } from "@umijs/max";
 import { valuationObservation } from "../services/valuationObservation";
 import type { IndustryBoard, BoardObject } from "../types/industryBoard";
 
+const amount = (value: unknown) => {
+  const n = Number(value);
+  return value == null || !Number.isFinite(n)
+    ? "未核验"
+    : `${(n / 1e8).toFixed(2)}亿元`;
+};
+const decimal = (value: unknown, digits: number) => {
+  const n = Number(value);
+  return value == null || !Number.isFinite(n) ? "未核验" : n.toFixed(digits);
+};
+
 const label = (status?: string) =>
   (
     ({
@@ -59,9 +70,19 @@ export function CompanyPeComparison({ symbol }: { symbol: string }) {
             年窗口
           </p>
           <p>
-            PE {stock.pe_ttm ?? stock.current_pe ?? "未取得"} · 历史分位{" "}
-            {stock.percentile ?? "未取得"}% ·{" "}
+            PE {decimal(stock.pe_ttm ?? stock.current_pe, 2)} · 历史分位{" "}
+            {decimal(stock.percentile, 1)}% ·{" "}
             {label(stock.applicability?.status)}
+          </p>
+          <p>
+            PE点位 {stock.latest_point_date ?? "日期未核验"} · 市值{" "}
+            {amount(stock.current_basis?.market_cap)} ÷ 归母TTM{" "}
+            {amount(stock.current_basis?.earnings_ttm)}。这是历史区间观察所用的市值和利润口径。
+          </p>
+          <p>
+            盈利报告期 {String(stock.current_basis?.earnings_report_period ?? "未核验")}
+            ；股本 {decimal(stock.current_basis?.total_shares, 0)} 股。
+            与下方F1估值日、F2报价日分别核对；不直接拿本PE点位推算当前折价。
           </p>
           <p>
             适用性依据：
