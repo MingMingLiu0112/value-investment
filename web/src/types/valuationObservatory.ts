@@ -22,6 +22,13 @@ export interface Point {
   upper?: number | string | null;
   market_cap?: number | string | null;
   earnings_ttm?: number | string | null;
+  member_count?: number | null;
+  profitable_count?: number | null;
+  loss_count?: number | null;
+  unknown_count?: number | null;
+  expected_member_count?: number | null;
+  actual_member_count?: number | null;
+  missing_members?: unknown;
   point_evidence_id?: string;
   reason_code?: string;
 }

@@ -73,6 +73,15 @@ export function boardSeries(
       const extra = byDate.get(p.date);
       return {
         ...p,
+        member_count: p.member_count ?? extra?.member_count,
+        profitable_count: p.profitable_count ?? extra?.profitable_count,
+        loss_count: p.loss_count ?? extra?.loss_count,
+        unknown_count: p.unknown_count ?? extra?.unknown_count,
+        expected_member_count:
+          p.expected_member_count ?? extra?.expected_member_count,
+        actual_member_count:
+          p.actual_member_count ?? extra?.actual_member_count,
+        missing_members: p.missing_members ?? extra?.missing_members,
         market_cap: p.market_cap ?? extra?.market_cap ?? null,
         earnings_ttm: p.earnings_ttm ?? extra?.earnings_ttm ?? null,
         point_evidence_id: p.point_evidence_id ?? extra?.point_evidence_id,
@@ -158,7 +167,7 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
     d.warning_policy && typeof d.warning_policy === "object"
       ? (d.warning_policy as Record<string, unknown>)
       : {};
-  const reasons = (codes?: string[]) =>
+  const reasons = (codes: string[] | undefined, emptyLabel: string) =>
     codes?.length ? (
       <ul>
         {codes.map((code) => (
@@ -166,7 +175,7 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
         ))}
       </ul>
     ) : (
-      <p>未返回具体条目，不视为核验通过。</p>
+      <p>{codes ? emptyLabel : "尚未返回该项诊断"}</p>
     );
   return (
     <section aria-label="适用性与研究用途">
@@ -174,7 +183,7 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
         {applicabilityLabel(o)} · {retrospectiveLabel(o)}
       </h3>
       <p>{a?.summary ?? "尚未返回适用性依据"}</p>
-      {reasons(a?.reason_codes)}
+      {reasons(a?.reason_codes, "无触发警示")}
       <p>
         当前修订口径下的回溯参照，不代表历史当时可得信号。历史信号数据资格：
         {o.historical_signal_eligible === true
@@ -198,13 +207,16 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
       <details>
         <summary>已满足条件、风险因素和缺失证据</summary>
         <h4>已满足条件</h4>
-        {reasons(a?.satisfied_conditions)}
+        {reasons(a?.satisfied_conditions, "未返回已满足条件")}
         <h4>风险与政策提示</h4>
-        {reasons(a?.risk_factors)}
+        {reasons(a?.risk_factors, "无触发警示")}
         <h4>缺失证据</h4>
-        {reasons(a?.missing_evidence)}
+        {reasons(a?.missing_evidence, "当前未列缺口（不代表未来确定）")}
         <h4>回溯观察限制</h4>
-        {reasons(o.retrospective_observation?.reason_codes)}
+        {reasons(
+          o.retrospective_observation?.reason_codes,
+          "当前未列回溯限制（不代表历史信号资格）",
+        )}
         <p>
           口径 {show(o.retrospective_observation?.basis)}；规则版本{" "}
           {show(a?.rule_version)}。
@@ -223,7 +235,8 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
               <thead>
                 <tr>
                   <th>窗口</th>
-                  <th>统计资格</th>
+                  <th>统计达标</th>
+                  <th>回溯可用</th>
                   <th>历史位置</th>
                   <th>详情</th>
                 </tr>
@@ -232,7 +245,20 @@ export function ApplicabilityDetails({ object: o }: { object: BoardObject }) {
                 {Object.entries(windows).map(([year, w]) => (
                   <tr key={year}>
                     <td>{year}年</td>
-                    <td>{w.eligible === true ? "达标" : "未达标"}</td>
+                    <td>
+                      {w.reference_valid === true
+                        ? "达标"
+                        : w.reference_valid === false
+                          ? "未达标"
+                          : "待核验"}
+                    </td>
+                    <td>
+                      {w.eligible === true
+                        ? "可用"
+                        : w.eligible === false
+                          ? "不可用"
+                          : "待核验"}
+                    </td>
                     <td>
                       {(
                         {
@@ -342,6 +368,132 @@ function downloadBoardSeries(s: Series) {
   a.download = `valuation-${s.identity.entity_id.replace(/[^\w-]/g, "_")}-${s.method.window_years}y.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function IndustryMembership({
+  object: o,
+  series,
+}: {
+  object: BoardObject;
+  series: Series;
+}) {
+  const m = o.membership;
+  const b = o.current_basis ?? {};
+  const json = (value: unknown) => (
+    <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+      {value == null
+        ? "未返回，不能视为无缺口"
+        : JSON.stringify(value, null, 2)}
+    </pre>
+  );
+  return (
+    <details>
+      <summary>展开行业成员、整体法输入与具体缺口</summary>
+      <p>
+        成员确定日期：{show(m?.snapshot_date)}；成员名单完整性：
+        {m?.complete === true
+          ? "完整（不等于各日数据覆盖完整）"
+          : m?.complete === false
+            ? "不完整"
+            : "待核验"}
+        。
+      </p>
+      <p>
+        预期成员 {show(o.expected_member_count)}；实际取得成员{" "}
+        {show(o.actual_member_count)}
+        。当前成分回溯时，各历史点仅纳入当时已上市对象，不补造上市前行情。
+      </p>
+      <Sources value={m?.source_refs} />
+      {m?.members?.length ? (
+        <div className="vo-table">
+          <table>
+            <thead>
+              <tr>
+                <th>证券标识</th>
+                <th>发行人标识</th>
+                <th>上市起点</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.members.map((member, i) => (
+                <tr key={`${member.entity_id}-${i}`}>
+                  <td>{member.entity_id}</td>
+                  <td>{show(member.issuer_id)}</td>
+                  <td>{show(member.listed_from)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p>成员名单尚未返回，不能将代表股视为完整行业。</p>
+      )}
+      <h4>整体法：PE = Σ市值 / ΣTTM利润</h4>
+      <p>
+        最新点 {show(o.latest_point_date)}：Σ市值 {show(b.market_cap)}；ΣTTM利润{" "}
+        {show(b.earnings_ttm)}；后端 PE {show(o.current_pe)}
+        。金额单位以来源方法为准，前端不重新计算。
+      </p>
+      <p>
+        当前成员 {show(b.member_count)}；盈利 {show(b.profitable_count)}；亏损{" "}
+        {show(b.loss_count)}；未知 {show(b.unknown_count)}
+        。净额法计入亏损；剔亏法须单独注明范围，缺失利润不当作零。
+      </p>
+      <details>
+        <summary>逐日聚合数值与覆盖</summary>
+        <div className="vo-table">
+          <table>
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>Σ市值</th>
+                <th>ΣTTM利润</th>
+                <th>PE</th>
+                <th>成员</th>
+                <th>盈利</th>
+                <th>亏损</th>
+                <th>未知</th>
+                <th>实际/预期</th>
+                <th>缺失成员/原因</th>
+              </tr>
+            </thead>
+            <tbody>
+              {series.points.map((p) => (
+                <tr key={p.date}>
+                  <td>{p.date}</td>
+                  <td>{show(p.market_cap)}</td>
+                  <td>{show(p.earnings_ttm)}</td>
+                  <td>{show(p.pe)}</td>
+                  <td>{show(p.member_count)}</td>
+                  <td>{show(p.profitable_count)}</td>
+                  <td>{show(p.loss_count)}</td>
+                  <td>{show(p.unknown_count)}</td>
+                  <td>
+                    {show(p.actual_member_count)}/
+                    {show(p.expected_member_count)}
+                  </td>
+                  <td>
+                    {p.missing_members == null
+                      ? "未返回"
+                      : JSON.stringify(p.missing_members)}{" "}
+                    {p.reason_code ? reasonText(p.reason_code) : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!series.points.length && <p>尚无聚合点，保留以下失败与缺口说明。</p>}
+      </details>
+      <h4>缺失成员</h4>
+      {json(o.missing_members)}
+      <h4>具体缺口 / 部分完成原因</h4>
+      {json(o.gaps)}
+      <h4>来源失败与恢复条件</h4>
+      {json(o.source_failure)}
+      <Sources value={o.source_failure} />
+      {json(o.recovery_action)}
+    </details>
+  );
 }
 export function CurrentBasis({ object: o }: { object: BoardObject }) {
   const b = o.current_basis ?? {};
@@ -596,6 +748,9 @@ export default function BoardDetail({
             PE_TTM。
           </p>
           <Sources value={view.object.sources} />
+          {view.object.entity_type === "industry" && (
+            <IndustryMembership object={view.object} series={s} />
+          )}
           <details>
             <summary>来源、成员、亏损处理及缺口原始说明</summary>
             <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>

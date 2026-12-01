@@ -225,3 +225,47 @@ def test_market_components_reject_wrong_issuer_and_conflicting_period():
         parse_components('SSE:600036',[],[row,dict(row,PARENT_NETPROFIT=1)],[])
     with pytest.raises(ValueError,match='ISSUER_MISMATCH'):
         parse_components('SSE:600036',[],[dict(row,SECURITY_CODE='600887')],[])
+
+
+
+def test_index_history_real_field_contract_and_non_session_rejection(tmp_path, monkeypatch):
+    import json
+    p = PublicProviders(tmp_path); p.cache_date = "2026-12-01"
+    rows = [dict(tradeDate=d, indexCode="000300", indexNameEnAll="CSI 300 Index", peg=pe)
+            for d, pe in [("20181201", 11.3), ("20181203", 11.3)]]
+    monkeypatch.setattr(p,"_get",lambda *args: (json.dumps(dict(data=rows)).encode(),dict(sha256="raw")))
+    monkeypatch.setattr(p,"calendar",lambda: dict(dates=["2018-12-03"], source_refs=[]))
+    got=p._index_history("CSI:000300")
+    assert [x["date"] for x in got["points"]] == ["2018-12-03"]
+    assert got["descriptor"]["excluded_non_session_count"] == 1
+    assert got["descriptor"]["excluded_non_session_dates"] == ["2018-12-01"]
+    assert got["descriptor"]["earnings_measure"] == "UNKNOWN"
+    assert got["descriptor"]["pe_field"] == "peg"
+
+
+def test_index_history_leap_date_and_identity(tmp_path, monkeypatch):
+    import json
+    p=PublicProviders(tmp_path);p.cache_date="2104-02-29"
+    def get(url,params):
+        assert params["startDate"] == "20960229"
+        return json.dumps(dict(data=[dict(tradeDate="20960229",indexCode="WRONG",indexNameEnAll="CSI 300 Index",peg=1)])).encode(),{}
+    monkeypatch.setattr(p,"_get",get)
+    monkeypatch.setattr(p,"calendar",lambda: dict(dates=[],source_refs=[]))
+    with pytest.raises(ValueError,match="IDENTITY"):
+        p._index_history("CSI:000300")
+
+
+def test_index_same_method_retains_dates_and_conflicts(tmp_path,monkeypatch):
+    p=PublicProviders(tmp_path)
+    old=dict(entity_id="CSI:000300",descriptor=dict(pe_field="PE1",source_refs=[{"sha256":"old"}]),
+        points=[dict(date="2026-11-01",pe="10"),dict(date="2026-11-02",pe="11")])
+    monkeypatch.setattr(p.repo,"snapshot",lambda: dict(entities=[dict(entity_id="CSI:000300",entity_type="index",default_series_id="s")],series={"s":{"sha256":"sealed"}}))
+    monkeypatch.setattr(p.repo,"verified",lambda ref: old)
+    current=dict(entity_id="CSI:000300",descriptor=dict(pe_field="PE1",source_refs=[{"sha256":"new"}]),
+        points=[dict(date="2026-11-02",pe="99"),dict(date="2026-11-03",pe="12")])
+    got=p._retain_index_history(current)
+    assert [x["pe"] for x in got["points"]] == ["10","11","12"]
+    assert got["status"] == "PARTIAL" and len(got["history_conflicts"]) == 1
+    assert got["points"][0]["source_refs"] == [{"sha256":"old"}]
+    other=dict(entity_id="CSI:000300",descriptor=dict(pe_field="peg"),points=[])
+    assert p._retain_index_history(other)["points"] == []

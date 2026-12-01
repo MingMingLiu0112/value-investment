@@ -228,3 +228,105 @@ it("exports missing-data explanations without inventing a dated zero point", () 
   expect(csv.split("\r\n")).toHaveLength(2);
   expect(s.points).toHaveLength(0);
 });
+
+import { IndustryMembership } from "../src/pages/ValuationObservatory/BoardDetail";
+it("distinguishes empty warnings, missing evidence and statistical vs retrospective window eligibility", () => {
+  const object: BoardObject = {
+    ...stock,
+    applicability: {
+      ...stock.applicability!,
+      reason_codes: [],
+      risk_factors: [],
+      missing_evidence: [],
+      satisfied_conditions: [],
+      diagnostics: {
+        windows: {
+          "5": {
+            reference_valid: true,
+            eligible: false,
+            state: "NOT_APPLICABLE",
+          },
+          "8": { eligible: true, state: "WITHIN_REFERENCE" },
+        },
+      },
+    },
+  };
+  const html = renderToStaticMarkup(<ApplicabilityDetails object={object} />);
+  expect(html).toContain("无触发警示");
+  expect(html).toContain("当前未列缺口（不代表未来确定）");
+  expect(html).toContain("未返回已满足条件");
+  expect(html).toContain("<td>达标</td><td>不可用</td>");
+  expect(html).toContain("<td>待核验</td><td>可用</td>");
+  expect(html).not.toContain("未返回具体条目，不视为核验通过");
+});
+it("shows industry membership, raw aggregate counts and partial source failures without fabricating totals", () => {
+  const object: BoardObject = {
+    ...tile.industry,
+    default_series_id: "group",
+    membership: {
+      snapshot_date: "2026-11-30",
+      complete: true,
+      members: [
+        {
+          entity_id: "SSE:1",
+          issuer_id: "issuer-1",
+          listed_from: "2010-01-01",
+        },
+      ],
+      source_refs: ["https://example.org/members"],
+    },
+    expected_member_count: 2,
+    actual_member_count: 1,
+    missing_members: ["SSE:2"],
+    gaps: [{ entity_id: "SSE:2", reason: "利润缺失" }],
+    source_failure: {
+      reason: "供应商超时",
+      source_url: "https://example.org/failure",
+    },
+    points: [{ date: "2026-11-30", pe: null }],
+  };
+  const raw = {
+    identity: {
+      snapshot_id: "same",
+      entity_id: object.entity_id,
+      entity_type: "industry" as const,
+      series_id: "group",
+    },
+    method: {},
+    coverage: {},
+    summary: {},
+    points: [
+      {
+        date: "2026-11-30",
+        pe: null,
+        market_cap: "123.456",
+        earnings_ttm: "-7",
+        member_count: 2,
+        profitable_count: 0,
+        loss_count: 1,
+        unknown_count: 1,
+        missing_members: ["SSE:2"],
+      },
+    ],
+  };
+  const series = boardSeries(object, "same", 8, raw);
+  const html = renderToStaticMarkup(
+    <IndustryMembership object={object} series={series} />,
+  );
+  for (const value of [
+    "issuer-1",
+    "2010-01-01",
+    "123.456",
+    "-7",
+    "SSE:2",
+    "利润缺失",
+    "供应商超时",
+    "https://example.org/failure",
+    "ΣTTM利润",
+  ])
+    expect(html).toContain(value);
+  expect(series.points[0].unknown_count).toBe(1);
+  expect(
+    boardSeries(object, "different", 8, raw).points[0].unknown_count,
+  ).toBeUndefined();
+});

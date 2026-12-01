@@ -57,7 +57,6 @@ def test_window_conflict_and_business_change_explained():
 
 def test_fixed_rolling_share_strict_gate_and_prior_samples(project):
     p=points();p[-1]['pe']='1000'
-    for r in p:r['earnings_report_period']='2023-12-31'
     publish(project,[raw(points=p,descriptor=method(pit=False))])
     model=ObservationReadModel(project)
     outputs=[model.series('stock',STOCK,'snap-test','series-0',3,m) for m in ['CURRENT_WINDOW_FIXED','ROLLING_ASOF']]
@@ -135,3 +134,27 @@ def test_same_date_conflict_not_arbitrarily_selected():
     assert result['status']=='UNKNOWN'
     assert '2023-12-31' not in result['diagnostics']['profit_periods']
     assert 'SAME_DATE_PROFIT_CONFLICT' in result['missing_evidence']
+
+
+@pytest.mark.parametrize('bad',[{'earnings_report_period':'2030-12-31'},{'earnings_report_period':'invalid'},{'earnings_ttm':None}])
+def test_invalid_historical_basis_cannot_supply_valid_weeks(bad):
+    rows=points()
+    for row in rows: row.update(bad)
+    result=fixed_statistics(rows,as_of=ASOF,calendar=calendar(),legal_start='2010-01-01',years=3,method=method(entity_type='stock'))
+    assert result['valid_weeks']==0 and not result['reference_valid']
+    assert not result['historical_signal_eligible'] and not result['retrospective_observation']['eligible']
+
+
+
+def test_failed_source_keeps_history_but_no_current_observation(project):
+    from value_investment_agent.application.valuation_observation.industry_board_v1 import IndustryBoard
+    from value_investment_agent.infrastructure.valuation_observation.repository_v1 import ObservationRepository
+    snapshot=publish(project,[raw(descriptor=method(pit=False))])
+    snapshot['entities'][0].update(source_status='SOURCE_UNAVAILABLE',reason='TEST_ONLY_FAILURE')
+    model=ObservationReadModel(project)
+    adapter=IndustryBoard(model);adapter.source_catalog={}
+    item=adapter._entity(snapshot,'stock',STOCK,'TEST_ONLY',years=3)
+    assert item['data_status']=='REQUEST_FAILED'
+    assert item['current_pe'] is not None and item['points']
+    assert not item['retrospective_observation']['eligible']
+    assert item['statistics']['retrospective_observation']==item['retrospective_observation']

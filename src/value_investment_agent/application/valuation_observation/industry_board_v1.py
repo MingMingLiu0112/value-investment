@@ -55,6 +55,9 @@ class IndustryBoard:
                 obj["source_failure"]=deepcopy(preflight)
         else:
             obj.update(available_series=deepcopy(entity.get("available_series",[])),default_series_id=entity.get("default_series_id"))
+            for field in ('membership','expected_member_count','actual_member_count','missing_members','gaps','recovery_action'):
+                if field in entity:
+                    obj[field] = deepcopy(entity[field])
             if entity.get("source_failure"):
                 obj["source_failure"] = deepcopy(entity["source_failure"])
             sid=obj["default_series_id"]
@@ -83,7 +86,7 @@ class IndustryBoard:
                         latest_point_date=current.get("date"),percentile=stats.get("percentile"),method=method,
                         sources=method.get("source_refs",[]),pit=method.get("pit") is True,
                         observation_state=stats["observation_state"],
-                        current_basis={k:current.get(k) for k in ("market_cap","earnings_ttm","close_price","total_shares","earnings_inputs","earnings_report_period")})
+                        current_basis={k:current.get(k) for k in ("market_cap","earnings_ttm","close_price","total_shares","earnings_inputs","earnings_report_period","member_count","profitable_count","loss_count","unknown_count")})
                     obj["reasons"].extend(stats["reasons"]+stats["eligibility_reasons"])
                     if current.get("reason"):
                         obj["reasons"].append(current["reason"])
@@ -114,6 +117,16 @@ class IndustryBoard:
                 except (OSError,ValueError,KeyError,TypeError) as exc:
                     obj.update(data_status="REQUEST_FAILED",observation_state="NOT_APPLICABLE")
                     obj["reasons"].append("SERIES_READ_FAILED: "+str(exc)[:240])
+        if entity and (entity.get('source_status') in {'SOURCE_FAILED','FAILED','SOURCE_UNAVAILABLE','UNAVAILABLE'}
+                or entity.get('refresh_status')=='SOURCE_FAILED_RETAINED_PREVIOUS'):
+            obj['data_status']='REQUEST_FAILED'
+            obj['reasons'].append(entity.get('reason') or 'CURRENT_SOURCE_FAILED_HISTORY_ONLY')
+            obj['historical_signal_eligible']=False
+            obj['retrospective_observation']=dict(eligible=False,state='NOT_APPLICABLE',
+                basis='HISTORICAL_REFERENCE_ONLY',attention_level='UNKNOWN',reason_codes=['CURRENT_SOURCE_FAILED_HISTORY_ONLY'])
+        if obj.get('statistics'):
+            obj['statistics']['retrospective_observation']=deepcopy(obj['retrospective_observation'])
+            obj['statistics']['historical_signal_eligible']=obj['historical_signal_eligible']
         retrospective=obj['retrospective_observation']
         state=retrospective.get('state')
         if retrospective.get('eligible') and state in {'BELOW_REFERENCE','ABOVE_REFERENCE'}:
@@ -127,7 +140,10 @@ class IndustryBoard:
             '；'.join(obj['applicability']['reason_codes']) or '来源绑定的盈利历史和研究政策支持描述性比较，非投资资格。',
             values=obj['applicability'].get('diagnostics',{}),source_refs=obj['sources']))
         if obj["data_status"] not in {"VALID","PE_NOT_APPLICABLE"}:
-            obj["tags"].append(tag(obj["data_status"],"DATA","数据待补齐","；".join(reason_label(str(x)) for x in obj["reasons"]),updated_at=obj["latest_point_date"]))
+            obj["tags"].append(tag(obj["data_status"],
+                "HISTORY" if obj["data_status"]=="METHOD_UNVERIFIED" and retrospective.get('eligible') else "DATA",
+                "严格历史资格待核" if obj["data_status"]=="METHOD_UNVERIFIED" and retrospective.get('eligible') else "数据待补齐",
+                "；".join(reason_label(str(x)) for x in obj["reasons"]),updated_at=obj["latest_point_date"]))
         if representative:
             obj.update({k:deepcopy(representative.get(k)) for k in ("stock_id","stock_code","research_mode","research_mode_label","research_risks","valuation_guidance","role_label")})
             obj["selection_basis"]=dict(kind="MANUAL_RESEARCH_CONFIGURATION",selection_reason=representative.get("selection_reason"),

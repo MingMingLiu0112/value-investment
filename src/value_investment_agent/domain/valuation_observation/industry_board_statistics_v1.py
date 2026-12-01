@@ -63,7 +63,15 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
             continue
         if d in rows:
             raise ValueError("DUPLICATE_SERIES_DATE")
-        rows[d] = normalized_point(point)
+        normalized = normalized_point(point)
+        if method.get('entity_type') == 'stock':
+            try:
+                period = date.fromisoformat(point.get('earnings_report_period') or '')
+                if period > d or number(point.get('earnings_ttm')) is None:
+                    raise ValueError('invalid historical TTM basis')
+            except (ValueError, TypeError):
+                normalized.update(pe=None,reason='CURRENT_TTM_PERIOD_OR_VALUE_MISSING')
+        rows[d] = normalized
     latest = rows[max(rows)] if rows else None
     dates = sorted({date.fromisoformat(d) for d in calendar.get("dates", [])})
     calendar_ok = (calendar.get("status") in {"VERIFIED", "SOURCE_REPORTED_VALIDATED"}
@@ -113,7 +121,7 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
     if method.get('entity_type') == 'stock':
         try:
             period = date.fromisoformat((latest or {}).get('earnings_report_period') or '')
-            if period > date.fromisoformat(latest['date']):
+            if period > date.fromisoformat(latest['date']) or number(latest.get('earnings_ttm')) is None:
                 raise ValueError('future period')
         except (ValueError, TypeError):
             quality.append('CURRENT_TTM_PERIOD_OR_VALUE_MISSING')

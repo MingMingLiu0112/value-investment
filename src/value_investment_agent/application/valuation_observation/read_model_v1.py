@@ -135,7 +135,7 @@ class ObservationReadModel:
                     policy = dict(policy, cycle_review_required=industry_id in extra['cycle_review_industries'])
             financial = financial_context_observation(raw.get('financial_context'), entity_id=entity_id, as_of=end,
                 financial=policy.get('research_mode')=='FINANCIAL_MODEL_RESEARCH')
-            windows = {str(years):stats['retrospective_observation']}
+            windows = {str(years):dict(stats['retrospective_observation'],percentile=stats['percentile'],valid_weeks=stats['valid_weeks'],reference_valid=stats['reference_valid'])}
             for window in (3,5,8,10):
                 if window != years:
                     comparison = fixed_statistics(all_points, as_of=end, calendar=snapshot.get('calendar', {}),

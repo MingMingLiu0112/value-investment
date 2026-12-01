@@ -12,6 +12,27 @@ from ...infrastructure.valuation_observation.repository_v1 import digest
 from ...domain.valuation_observation.dividend_rank_v1 import rank_dividends
 
 
+def object_complete(entity):
+    """Acquisition completeness, not PIT/valuation/admission eligibility."""
+    if (entity.get('point_count', 0) < 2 or entity.get('status') not in {'AVAILABLE','PE_NOT_APPLICABLE'}
+            or entity.get('component_status') == 'SOURCE_FAILED'
+            or entity.get('refresh_status') == 'SOURCE_FAILED_RETAINED_PREVIOUS'
+            or entity.get('source_status') in {'SOURCE_FAILED','FAILED','BLOCKED','PARTIAL','UNAVAILABLE','SOURCE_UNAVAILABLE'}):
+        return False
+    if entity.get('entity_type') == 'industry':
+        return any(item.get('coverage_basis') == 'COMPLETE' for item in entity.get('available_series',[]))
+    return True
+
+
+def batch_outcome(entities, target):
+    complete = sum(object_complete(e) for e in entities)
+    failed = sum(e.get('status') == 'UNAVAILABLE' or e.get('refresh_status') == 'SOURCE_FAILED_RETAINED_PREVIOUS' for e in entities)
+    usable = sum(e.get('point_count',0)>1 for e in entities)
+    status = 'SUCCESS' if target and complete == target else 'PARTIAL' if usable else 'FAILED' if failed else 'BLOCKED'
+    return dict(status=status, complete_objects=complete, failed_objects=failed,
+                incomplete_objects=target-complete, usable_objects=usable)
+
+
 def build_observation(tasks, task):
     repo = tasks.repo
     cfg = task.get('config_snapshot') or config(repo.project)
@@ -116,17 +137,20 @@ def build_observation(tasks, task):
     # Probe objects are independently labelled; never inserted into a dividend ranking.
     jobs = [('stock', s, stock_names.get(s,s)) for s in stock_ids]
     jobs.extend(('index', i, INDEX_NAMES[i]) for i in cfg['index_ids'])
+    industry_specs = {i['industry_id']:i for i in selection['snapshot']['industries']} if selection else {}
+    jobs.extend(('industry', key, i['industry_name']) for key,i in industry_specs.items())
     wanted = {(kind, key) for kind, key, _ in jobs}
-    entities = deepcopy([e for e in base['entities'] if (e['entity_type'],e['entity_id']) in wanted if e.get('point_count',0)>1 and e.get('component_status') != 'SOURCE_FAILED']) if base else []
-    series = deepcopy(base['series']) if base else {}
+    reuse = base or (repo.snapshot(task['latest_published_snapshot_id']) if task.get('attempt',0)>1 and task.get('latest_published_snapshot_id') else None)
+    entities = deepcopy([e for e in reuse['entities'] if (e['entity_type'],e['entity_id']) in wanted and object_complete(e)]) if reuse else []
+    series = deepcopy(reuse['series']) if reuse else {}
     indices = [e for e in entities if e['entity_type']=='index']
-    industries = deepcopy(base['industries']) if base else []
-    industry_preflight=deepcopy(base.get('industry_preflight')) if base else None
-    if task['operation']!='PROBE' and hasattr(provider,'industry_preflight') and (not industry_preflight or industry_preflight.get('status')=='SOURCE_UNAVAILABLE'):
-        tasks.checkpoint(task_id,current_step='INDUSTRY_SOURCE_PREFLIGHT')
-        industry_preflight=provider.industry_preflight(day) if day else {'status':'BLOCKED','reason':'TRADE_DATE_UNVERIFIED'}
-        repo.immutable('tasks/'+task_id+'/industry-preflight/'+digest(industry_preflight)+'.json',industry_preflight)
-        warnings.append('行业：'+industry_preflight['reason'])
+    industries = [e for e in entities if e['entity_type']=='industry']
+    industry_preflight = deepcopy((reuse or {}).get('industry_preflight'))
+    member_series = {}
+    for entity in entities:
+        sid = entity.get('default_series_id')
+        if entity['entity_type']=='stock' and sid in series:
+            member_series[entity['entity_id']] = repo.verified(series[sid])
     jobs = [j for j in jobs if not any(e['entity_type']==j[0] and e['entity_id']==j[1] for e in entities)]
     planned_objects=len(jobs)+len(entities)
     snapshot = dict(snapshot_id='', rank_snapshot_id=rank_id, as_of_trade_date=day,
@@ -139,6 +163,12 @@ def build_observation(tasks, task):
                     representative_selection=selection, code_hashes=code_hashes,
                     code_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=package.parents[1],text=True).strip())
 
+    def outcome_now():
+        result = batch_outcome(entities, planned_objects)
+        if not selection and not ranking_input_valid and result['status']=='SUCCESS':
+            result['status']='PARTIAL'
+        return result
+
     def publish():
         if tasks.cancelled(task_id):
             raise InterruptedError('TASK_CANCELLED')
@@ -147,8 +177,14 @@ def build_observation(tasks, task):
         snapshot['created_at'] = now()
         snapshot['coverage'].update(stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if (ranking or selection) else 0,
             stock_curves_target=len(stock_ids) if selection else 30, representative_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if selection else 0, representative_stock_curves_target=len(stock_ids) if selection else 0, probe_stock_curves_ready=sum(e['entity_type']=='stock' and e.get('point_count',0)>1 for e in entities) if not ranking and not selection else 0,
-            ranking_rows=len(ranking), industry_curves_ready=0, industry_curves_target=None,
+            ranking_rows=len(ranking), industry_curves_ready=sum(e['entity_type']=='industry' and e.get('point_count',0)>1 for e in entities), industry_curves_target=len(industry_specs),
             index_curves_ready=sum(e['entity_type']=='index' and e.get('point_count',0)>1 for e in entities), index_curves_target=7)
+        outcome = outcome_now()
+        snapshot['readiness'] = 'COMPLETE' if outcome['status']=='SUCCESS' else 'PARTIAL'
+        snapshot['business_outcome'] = outcome
+        snapshot['industry_stage'] = dict(status='COMPLETE' if industry_specs and len(industries)==len(industry_specs) and all(object_complete(e) for e in industries) else 'NOT_PASSED', expected=len(industry_specs), complete=sum(object_complete(e) for e in industries))
+        snapshot['coverage']['business_objects_target'] = planned_objects
+        snapshot['coverage']['business_objects_complete'] = outcome['complete_objects']
         value = serialize(snapshot)
         has_curve = any(e.get('point_count',0)>1 for e in entities)
         current = repo.snapshot()
@@ -159,7 +195,7 @@ def build_observation(tasks, task):
                     sum(e.get('point_count',0)>1 for e in entities)>=sum(e.get('point_count',0)>1 for e in current['entities'])))
         repo.publish(value, task_sequence=task['created_at'], base_rank=task.get('base_rank_snapshot_id'),promote=promote)
         tasks.checkpoint(task_id, latest_published_snapshot_id=value['snapshot_id'],
-                         progress_counts=dict(completed_objects=len(entities), planned_objects=planned_objects, requests_used=provider.requests_used))
+                         progress_counts=dict(completed_objects=len(entities), planned_objects=planned_objects, requests_used=provider.requests_used, **outcome))
 
     publish()
     for kind, entity_id, name in jobs:
@@ -175,7 +211,9 @@ def build_observation(tasks, task):
             if repo.exists(cache):
                 raw = repo.verified(repo.read(cache))
             else:
-                if kind == 'stock' and hasattr(provider, 'stock_components_series'):
+                if kind == 'industry':
+                    raw = provider.industry_series(entity_id, as_of=day, member_series=member_series)
+                elif kind == 'stock' and hasattr(provider, 'stock_components_series'):
                     try:
                         raw = provider.stock_components_series(entity_id)
                     except Exception as component_error:
@@ -184,15 +222,17 @@ def build_observation(tasks, task):
                 else:
                     raw = provider.stock_series(entity_id) if kind=='stock' else provider.index_series(entity_id)
                 ref = repo.immutable('objects/' + digest(raw) + '.json', raw)
-                if len(raw.get('points',[]))>1 and not raw['descriptor'].get('component_error'):
+                if (len(raw.get('points',[]))>1 and not raw['descriptor'].get('component_error')
+                        and raw.get('status') not in {'SOURCE_FAILED','FAILED','BLOCKED','PARTIAL','UNAVAILABLE','SOURCE_UNAVAILABLE'}
+                        and (kind!='industry' or raw['descriptor'].get('coverage_basis')=='COMPLETE')):
                     repo.immutable(cache, ref)
             points = [p for p in raw['points'] if p['date'] <= (day or datetime.now(timezone.utc).date().isoformat())]
             if previous and len(points)<2:
                 raise ValueError('REFRESH_INSUFFICIENT_POINTS_RETAINED_PREVIOUS')
             descriptor = dict(raw['descriptor'])
             descriptor.update(method_id=descriptor.get('method_id','PROVIDER_REPORTED_V1'),
-                earnings_time_basis=descriptor.get('earnings_time_basis','PROVIDER_REPORTED'), membership_basis='PROVIDER_DEFINED',
-                coverage_basis='UNKNOWN', capital_basis=descriptor.get('capital_basis','PROVIDER_DEFINED'),
+                earnings_time_basis=descriptor.get('earnings_time_basis','PROVIDER_REPORTED'), membership_basis=descriptor.get('membership_basis','PROVIDER_DEFINED'),
+                coverage_basis=descriptor.get('coverage_basis','UNKNOWN'), capital_basis=descriptor.get('capital_basis','PROVIDER_DEFINED'),
                 earnings_measure=descriptor.get('earnings_measure', 'TTM' if descriptor.get('pe_field')=='PE_TTM' else 'UNKNOWN'))
             series_id = 'series-' + digest([kind,entity_id,descriptor])[:24]
             evidence_id = 'ev-' + digest([kind,entity_id,raw['descriptor']])[:24]
@@ -207,10 +247,15 @@ def build_observation(tasks, task):
                 available_series=[dict(series_id=series_id, name=descriptor.get('pe_field','供应商PE'), **descriptor)],
                 default_series_id=series_id, latest_pe=points[-1]['pe'] if points else None,
                 latest_point_date=points[-1]['date'] if points else None)
-            for field in ('financial_context','listing_date'):
+            entity['source_status'] = raw.get('status')
+            entity['reason'] = raw.get('reason')
+            for field in ('source_failure','details','source_refs','retryable','missing_members','expected_member_count','actual_member_count','membership_as_of','taxonomy','membership','gaps','recovery_action','financial_context','listing_date'):
                 if field in raw:
                     entity[field] = deepcopy(raw[field])
+            if kind == 'industry' and not object_complete(entity):
+                entity.setdefault('source_failure', dict(status=raw.get('status') or 'INCOMPLETE', reason=raw.get('reason') or 'INDUSTRY_INCOMPLETE_SERIES', details=deepcopy(raw.get('details',{}))))
             if kind == 'stock':
+                member_series[entity_id] = normalized
                 entity['component_status'] = 'SOURCE_FAILED' if descriptor.get('component_error') else ('AVAILABLE' if any(p.get('market_cap') is not None and p.get('earnings_ttm') is not None for p in points) else 'MISSING')
                 from ...infrastructure.valuation_observation.source_evidence_v1 import implemented_dividend_events
                 verified_events=implemented_dividend_events(repo.project,entity_id)
@@ -223,6 +268,8 @@ def build_observation(tasks, task):
                 except Exception as error:
                     entity['dividend_reason'] = str(error)[:300]
         except Exception as error:
+            if tasks.cancelled(task_id):
+                raise InterruptedError('TASK_CANCELLED') from error
             if previous:
                 entity = deepcopy(previous)
                 entity['refresh_status'] = 'SOURCE_FAILED_RETAINED_PREVIOUS'
@@ -231,14 +278,20 @@ def build_observation(tasks, task):
                     sid = item['series_id']
                     series[sid] = deepcopy(previous_snapshot['series'][sid])
             entity['reason'] = str(error)[:400]
+            entity['source_failure'] = dict(status='SOURCE_FAILED', reason=str(error)[:400], details=dict(exception_type=type(error).__name__))
+            entity['details'] = deepcopy(entity['source_failure']['details'])
             warnings.append(entity_id + ': ' + str(error)[:200])
         entities.append(entity)
         if kind=='index':
             indices.append(entity)
+        elif kind=='industry':
+            industries.append(entity)
         for row in ranking:
             if row.get('entity_id')==entity_id:
                 row.update(default_series_id=entity.get('default_series_id'), chart_readiness=entity['status'], latest_pe=entity.get('latest_pe'))
         publish()
-    return dict(status='PARTIAL', completed_steps=len(entities), total_steps=planned_objects,
+    outcome = outcome_now()
+    return dict(status=outcome['status'], completed_steps=len(entities), total_steps=planned_objects,
                 latest_published_snapshot_id=snapshot['snapshot_id'],
-                error_code='DATA_COVERAGE_PARTIAL', error_detail='观察数据已发布；排名、行业与历史证据覆盖按页面逐项列示。')
+                error_code=None if outcome['status']=='SUCCESS' else 'DATA_COVERAGE_'+outcome['status'],
+                error_detail=None if outcome['status']=='SUCCESS' else '业务对象已逐项处理；具体来源失败与数据缺口保留在各对象，任务结束不代表研究或历史信号资格。')

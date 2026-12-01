@@ -138,7 +138,11 @@ export function filteredTiles(
                 "DATA_STALE",
                 "REQUEST_FAILED",
                 "METHOD_UNVERIFIED",
-              ].includes(o.data_status ?? "")
+              ].includes(o.data_status ?? "") &&
+              !(
+                o.data_status === "METHOD_UNVERIFIED" &&
+                o.retrospective_observation?.eligible === true
+              )
             : false;
   const starred = (t: IndustryTile) =>
     [t.industry_id, ...t.representatives.map((s) => s.entity_id)].some((id) =>
@@ -227,6 +231,7 @@ function Tags({
           FUNDAMENTAL: 0,
           VALUATION: 1,
           DATA: 2,
+          HISTORY: 3,
           USER: 3,
           RESEARCH: 4,
           APPLICABILITY: 0,
@@ -235,6 +240,7 @@ function Tags({
           FUNDAMENTAL: 0,
           VALUATION: 1,
           DATA: 2,
+          HISTORY: 3,
           USER: 3,
           RESEARCH: 4,
           APPLICABILITY: 0,

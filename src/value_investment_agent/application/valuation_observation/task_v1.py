@@ -7,7 +7,7 @@ from uuid import uuid4
 from ...infrastructure.valuation_observation.repository_v1 import ObservationRepository, digest, safe_key
 from ..portfolio.private_journal_lock import LockTimeout
 
-VERSION = 'valuation-observation-task-v1'
+VERSION = 'valuation-observation-task-v2-industry-business-objects'
 TERMINAL = {'SUCCESS', 'PARTIAL', 'BLOCKED', 'FAILED', 'CANCELLED'}
 
 def now():
@@ -102,12 +102,13 @@ class ObservationTasks:
                 if active.get('execution_key') == execution_key and active['status'] in {'QUEUED','RUNNING'}:
                     self.repo.immutable(index, dict(task_id=active['task_id'], request_sha256=digest(request)))
                     return self.read(active['task_id'])
+            business_target = (len(selection['snapshot']['industries']) + sum(len(i['representatives']) for i in selection['snapshot']['industries']) + len((config_snapshot or {}).get('index_ids',[]))) if selection else None
             created = now()
             task_id = 'vo1-' + uuid4().hex
             value = dict(task_id=task_id, operation=request['operation'], scope='PUBLIC_VALUATION_OBSERVATION',
                          status='QUEUED', created_at=created, started_at=None, finished_at=None,
-                         last_heartbeat=created, current_step='QUEUED', completed_steps=0, total_steps=None,
-                         progress_counts={}, steps=[], base_snapshot_id=payload.get('base_snapshot_id'),
+                         last_heartbeat=created, current_step='QUEUED', completed_steps=0, total_steps=business_target,
+                         progress_counts={'planned_objects':business_target} if business_target else {}, steps=[], base_snapshot_id=payload.get('base_snapshot_id'),
                          latest_published_snapshot_id=None, error_code=None, error_detail=None,
                          request=request, input_sha256=digest(request), workflow_version=VERSION,
                          execution_key=execution_key, config_snapshot=config_snapshot, representative_selection=selection,

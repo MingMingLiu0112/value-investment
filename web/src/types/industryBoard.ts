@@ -5,6 +5,7 @@ export type BoardTag = {
     | "VALUATION"
     | "FUNDAMENTAL"
     | "DATA"
+    | "HISTORY"
     | "USER"
     | "RESEARCH"
     | "APPLICABILITY";
@@ -50,6 +51,16 @@ export interface BoardCoverage {
   applicability_counts?: Partial<Record<ApplicabilityStatus, number>>;
 }
 export interface BoardObject extends Entity {
+  membership?: {
+    snapshot_date?: string;
+    complete?: boolean;
+    members?: { entity_id: string; issuer_id?: string; listed_from?: string }[];
+    source_refs?: unknown;
+  };
+  expected_member_count?: number | null;
+  actual_member_count?: number | null;
+  missing_members?: unknown;
+  gaps?: unknown;
   applicability?: Applicability;
   retrospective_observation?: RetrospectiveObservation;
   historical_signal_eligible?: boolean;

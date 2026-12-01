@@ -290,6 +290,108 @@ class PublicProviders:
         return match.group(1).strip(), ref
 
     def index_series(self, entity_id):
+        current = self._index_current(entity_id)
+        descriptor = current['descriptor']
+        descriptor.update(method_id='OFFICIAL_INDEX_' + descriptor.get('pe_field', 'PE1') + '_V1',
+            method='provider_reported', amount_unit='CNY', earnings_measure='UNKNOWN',
+            earnings_time_basis='PROVIDER_REPORTED_CURRENT_REVISION', capital_basis='PROVIDER_DEFINED_UNVERIFIED',
+            numerator_denominator_available=False, method_verification_status='UNVERIFIED',
+            method_gaps=['TTM_PERIOD_NOT_VERIFIED','LOSS_TREATMENT_NOT_VERIFIED','CAP_AND_EARNINGS_NOT_PROVIDED'],
+            pit=False, historical_signal_eligible=False)
+        if not entity_id.startswith('SZSE:'):
+            try:
+                current = self._index_history(entity_id)
+            except Exception as exc:
+                if self.cancelled():
+                    raise InterruptedError('TASK_CANCELLED') from exc
+                current['history_failure'] = dict(error_type=type(exc).__name__, reason=str(exc)[:400])
+        current = self._retain_index_history(current)
+        dates = [p['date'] for p in current['points']]
+        current['descriptor'].update(history_start=min(dates) if dates else None,
+            history_end=max(dates) if dates else None, history_point_count=len(dates),
+            history_status='DATED_PROVIDER_OBSERVATIONS' if dates else 'NO_DATED_PE_HISTORY',
+            history_completeness='UNVERIFIED', source_refs=current['descriptor'].get('source_refs',[]))
+        return current
+
+    def _index_history(self, entity_id):
+        end = self.cache_date
+        from ...domain.valuation_observation.contracts_v1 import months_before
+        start = months_before(end, 96).isoformat()
+        body, ref = self._get('https://www.csindex.com.cn/csindex-home/perf/index-perf',
+            dict(indexCode=INDEX_CODES[entity_id], startDate=start.replace('-',''), endDate=end.replace('-','')))
+        data = json.loads(body)['data']
+        expected = {'CSI:000300':'CSI 300 Index','CSI:000905':'CSI Smallcap 500 Index','CSI:000852':'CSI 1000 Index','SSE:000001':'SSE Composite Index','CSI:000922':'CSI Dividend Index'}
+        if not isinstance(data,list) or not data:
+            raise ValueError('CSI_HISTORY_EMPTY')
+        calendar = self.calendar()
+        sessions = set(calendar['dates'])
+        rows, rejected, seen = [], [], {}
+        for item in data:
+            if item.get('indexCode') != INDEX_CODES[entity_id] or item.get('indexNameEnAll') != expected[entity_id]:
+                raise ValueError('CSI_HISTORY_IDENTITY_MISMATCH')
+            day = datetime.strptime(item['tradeDate'],'%Y%m%d').date().isoformat()
+            if not start <= day <= end:
+                raise ValueError('CSI_HISTORY_DATE_OUTSIDE_REQUEST')
+            value = item['peg']
+            if day in seen and seen[day] != value:
+                raise ValueError('CSI_HISTORY_CONFLICTING_DATE')
+            seen[day] = value
+            if day not in sessions:
+                rejected.append(day)
+                continue
+            rows.append((day,value))
+        result = self._series(entity_id,'index',rows,ref,expected[entity_id])
+        result['descriptor'].update(method_id='CSI_PERF_PEG_PROVIDER_V1', pe_field='peg',
+            method='provider_reported', provider_field_interpretation='AKShare labels peg rolling PE; formula not independently verified',
+            amount_unit='CNY', earnings_measure='UNKNOWN', earnings_time_basis='PROVIDER_REPORTED_CURRENT_REVISION',
+            capital_basis='PROVIDER_DEFINED_UNVERIFIED', numerator_denominator_available=False,
+            method_verification_status='UNVERIFIED', method_gaps=['LOSS_TREATMENT_NOT_VERIFIED','CAP_AND_EARNINGS_NOT_PROVIDED','OFFICIAL_PEG_FORMULA_NOT_VERIFIED'],
+            pit=False, historical_signal_eligible=False, requested_start=start,requested_end=end,
+            excluded_non_session_dates=sorted(set(rejected)), excluded_non_session_count=len(set(rejected)), calendar_source_refs=calendar.get('source_refs',[]))
+        if not result['points']:
+            raise ValueError('CSI_HISTORY_NO_VALID_PE')
+        return result
+
+    def _retain_index_history(self, current):
+        snapshot = self.repo.snapshot()
+        if not snapshot:
+            return current
+        old_entity = next((e for e in snapshot['entities'] if e['entity_id']==current['entity_id'] and e['entity_type']=='index'),None)
+        if not old_entity:
+            return current
+        reference = snapshot['series'].get(old_entity.get('default_series_id'))
+        if not reference:
+            return current
+        old = self.repo.verified(reference)
+        fields = ('pe_field','provider','earnings_measure','capital_basis','earnings_time_basis')
+        # Legacy PE1 is only compatible with PE1, never the separate perf peg method.
+        if old['descriptor'].get('pe_field') != current['descriptor'].get('pe_field'):
+            return current
+        for field in fields[1:]:
+            if field in old['descriptor'] and field in current['descriptor'] and old['descriptor'][field] != current['descriptor'][field]:
+                legacy_default = (field == 'earnings_time_basis' and old['descriptor'][field] == 'PROVIDER_REPORTED') or (field == 'capital_basis' and old['descriptor'][field] == 'PROVIDER_DEFINED')
+                if not legacy_default:
+                    return current
+        merged = {}
+        for item in old['points']:
+            merged[item['date']] = dict(item, source_refs=item.get('source_refs',old['descriptor'].get('source_refs',[])))
+        conflicts=[]
+        for item in current['points']:
+            point=dict(item,source_refs=item.get('source_refs',current['descriptor'].get('source_refs',[])))
+            previous=merged.get(item['date'])
+            if previous and any(previous.get(k)!=point.get(k) for k in ('pe','market_cap','earnings_ttm')):
+                conflicts.append(dict(date=item['date'],retained=previous,incoming=point))
+            else:
+                merged[item['date']]=point if previous is None else dict(previous,source_refs=previous['source_refs']+point['source_refs'])
+        current['points']=[merged[k] for k in sorted(merged)]
+        current['history_conflicts']=conflicts
+        current['descriptor']['retained_history_ref']=reference
+        current['descriptor']['history_conflict_count']=len(conflicts)
+        if conflicts:
+            current.update(status='PARTIAL',reason='HISTORICAL_VALUE_CONFLICT_RETAINED_PREVIOUS')
+        return current
+
+    def _index_current(self, entity_id):
         import pandas as pd
         code = INDEX_CODES[entity_id]
         if entity_id.startswith('SZSE:'):
@@ -468,6 +570,10 @@ class PublicProviders:
             events.setdefault(event['entity_id'], []).append(event)
         rows = [dict(r, identity=by_id.get(r['entity_id']), dividend_events=events.get(r['entity_id'], []), dividend_state='UNKNOWN', quote_date_verified=False) for r in result['rows']]
         return dict(as_of=str(as_of), rows=rows, ranking_scope='COVERED_ONLY', universe_count=len(rows), status='PARTIAL', failures=failures, actual_counts=dict(universe_rows=len(rows), official_identity_rows=len(official['rows']), dividend_events=len(ledger['events'])), official_universe=official, ledger_complete=ledger['complete'], source_refs=result['source_refs']+official.get('source_refs',[])+ledger['source_refs'], reason='Vendor quotes require same-session close verification; implementation originals and share basis not yet reconciled')
+
+    def industry_series(self, industry_id, *, as_of, member_series=None):
+        from .industry_sources_v1 import industry_series
+        return industry_series(self, industry_id, as_of=as_of, member_series=member_series)
 
     def industry_preflight(self, as_of):
         url='https://www.swsresearch.com/institute-sw/api/index_analysis/index_analysis_report/'
