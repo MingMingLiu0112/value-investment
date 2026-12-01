@@ -795,7 +795,7 @@ export default function Board({
               {selected.object.entity_type === "stock" && selected.snapshot && (
                 <p>
                   <Link
-                    to={`/decisions/${selected.object.entity_id}?strategy=value&pe_snapshot=${encodeURIComponent(selected.snapshot)}&pe_window=${selected.years}`}
+                    to={`/decisions/${selected.object.entity_id.split(":")[1]}?strategy=value&pe_snapshot=${encodeURIComponent(selected.snapshot)}&pe_window=${selected.years}`}
                   >
                     查看公司研究与估值对照 →
                   </Link>

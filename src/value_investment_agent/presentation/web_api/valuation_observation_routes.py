@@ -40,9 +40,9 @@ def register_valuation_observation_routes(api: FastAPI, *, project, sessions, po
         tasks.recover_interrupted()
 
     @api.get(prefix+'/board')
-    def industry_board(window_years: int=8):
+    def industry_board(window_years: int=8, snapshot_id: str | None=None):
         from ...application.valuation_observation.industry_board_v1 import board
-        return call(lambda:board(project, years=window_years))
+        return call(lambda:board(project, years=window_years, snapshot_id=snapshot_id))
 
     @api.get(prefix+'/preferences')
     def observation_preferences():

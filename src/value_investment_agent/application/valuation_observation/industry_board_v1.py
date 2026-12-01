@@ -160,11 +160,16 @@ class IndustryBoard:
         obj["attention"]=any(t["category"] in {"VALUATION","FUNDAMENTAL"} for t in obj["tags"])
         return obj
 
-    def board(self, years=8):
+    def board(self, years=8, snapshot_id=None):
         if years not in (3,5,8,10):
             raise ValueError("INVALID_WINDOW")
         started=perf_counter()
-        cfg=json.loads((self.project/'config/industry-representatives-v2.json').read_text(encoding='utf-8'))
+        snapshot=self.read_model.repo.snapshot(snapshot_id)
+        if snapshot is None and snapshot_id is not None:
+            raise FileNotFoundError('SNAPSHOT_NOT_FOUND')
+        snapshot=snapshot or {}
+        sealed_selection=(snapshot.get('representative_selection') or {}).get('snapshot')
+        cfg=sealed_selection or json.loads((self.project/'config/industry-representatives-v2.json').read_text(encoding='utf-8'))
         self.source_catalog={s["source_id"]:s for s in cfg.get("sources",[])}
         industries=cfg["industries"]
         ids=[r["stock_id"] for i in industries for r in i["representatives"]]
@@ -172,7 +177,6 @@ class IndustryBoard:
             raise ValueError("INVALID_31_INDUSTRY_35_STOCK_SELECTION")
         if any(i.get("taxonomy")!="SW2021" or i.get("level")!="L1" for i in industries):
             raise ValueError("INVALID_FIXED_TAXONOMY")
-        snapshot=self.read_model.repo.snapshot() or {}
         tiles=[]
         stocks=[]
         for i in sorted(industries,key=lambda i:i["display_order"]):
@@ -194,12 +198,12 @@ class IndustryBoard:
         coverage=dict(stocks=_coverage(stocks,35),industries=_coverage([t["industry"] for t in tiles],31),indices=_coverage(indices,len(indices)))
         return serialize(dict(schema_version="vo1.industry_board.v1",statistics_contract_version=CONTRACT,
             snapshot_id=snapshot.get("snapshot_id"),as_of_trade_date=snapshot.get("as_of_trade_date"),
-            selection_id=cfg["selection_id"],years=years,coverage=coverage,tiles=tiles,indices=indices,
+            selection_id=cfg["selection_id"],selection_binding='SNAPSHOT' if sealed_selection else 'CURRENT_CONFIG_UNVERIFIED_FOR_OLD_SNAPSHOT',years=years,coverage=coverage,tiles=tiles,indices=indices,
             user_overrides=deepcopy(snapshot.get("user_overrides",[])),user_override_count=len(snapshot.get("user_overrides",[])),
             readiness="COMPLETE" if all(o["data_status"] in {"VALID","PE_NOT_APPLICABLE"} for o in stocks+[t["industry"] for t in tiles]+indices) else "PARTIAL",
             calculation_ms=round((perf_counter()-started)*1000,3),action="no_order",formal_eligibility=False))
 
 
-def board(project, years=8):
-    """Public route entrypoint. Reads only current cached artifacts and V2 config."""
-    return IndustryBoard(ObservationReadModel(project)).board(years=years)
+def board(project, years=8, snapshot_id=None):
+    """Public route entrypoint. Reads a verified published snapshot, never refreshes it."""
+    return IndustryBoard(ObservationReadModel(project)).board(years=years, snapshot_id=snapshot_id)

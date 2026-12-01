@@ -618,7 +618,7 @@ export default function BoardDetail({
     setBusy(true);
     setError("");
     api
-      .board(years, c.signal)
+      .board(years, c.signal, snapshot)
       .then((b) => {
         if (c.signal.aborted) return;
         const o = findObject(b, object.entity_id, object.entity_type);

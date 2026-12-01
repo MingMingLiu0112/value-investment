@@ -125,8 +125,9 @@ class ObservationReadModel:
                         retrospective_observation=prior['retrospective_observation'])
             policy = {}
             policy_path = self.repo.project/'config/industry-representatives-v2.json'
-            if kind == 'stock' and policy_path.is_file():
-                selection = json.loads(policy_path.read_text(encoding='utf-8-sig'))
+            sealed_selection = (snapshot.get('representative_selection') or {}).get('snapshot')
+            if kind == 'stock' and (sealed_selection or policy_path.is_file()):
+                selection = sealed_selection or json.loads(policy_path.read_text(encoding='utf-8-sig'))
                 policy = next((r for i in selection['industries'] for r in i['representatives'] if r['stock_id']==entity_id), {})
                 extra_path = self.repo.project/'config/pe-applicability-policy-v1.json'
                 if extra_path.is_file():

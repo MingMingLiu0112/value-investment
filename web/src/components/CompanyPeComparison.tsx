@@ -24,16 +24,16 @@ export function CompanyPeComparison({ symbol }: { symbol: string }) {
   useEffect(() => {
     const c = new AbortController();
     valuationObservation
-      .board(years, c.signal)
+      .board(years, c.signal, pinned ?? undefined)
       .then(setBoard)
       .catch((e) => {
         if (!c.signal.aborted) setError(String(e));
       });
     return () => c.abort();
-  }, [years]);
+  }, [years, pinned]);
   const stock: BoardObject | undefined = board?.tiles
     .flatMap((t) => t.representatives)
-    .find((x) => x.entity_id === symbol);
+    .find((x) => x.entity_id === symbol || x.entity_id.endsWith(`:${symbol}`));
   const actual = board?.snapshot_id;
   const matched = !!actual && (!pinned || pinned === actual);
   return (

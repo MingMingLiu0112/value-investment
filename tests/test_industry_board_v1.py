@@ -100,6 +100,17 @@ def test_board_fixed_details_consistent_and_no_representative_as_industry(projec
     assert Decimal(detail["summary"]["percentile_midrank"])*100==Decimal(stock["percentile"])
 
 
+def test_board_explicit_snapshot_keeps_identity_and_rejects_missing_version(project):
+    publish(project, [raw()])
+    first = board(project, years=8, snapshot_id="snap-test")
+    shorter = board(project, years=5, snapshot_id="snap-test")
+    assert first["snapshot_id"] == shorter["snapshot_id"] == "snap-test"
+    assert first["as_of_trade_date"] == shorter["as_of_trade_date"] == ASOF
+    assert first["years"] == 8 and shorter["years"] == 5
+    with pytest.raises(FileNotFoundError):
+        board(project, years=8, snapshot_id="snap-missing")
+
+
 def test_current_value_is_excluded_and_three_year_option_not_off_by_week():
     cal=calendar()
     data=points(cal)
