@@ -125,8 +125,10 @@ def fixed_statistics(points, *, as_of, calendar, legal_start=None, years=8,
                 raise ValueError('future period')
         except (ValueError, TypeError):
             quality.append('CURRENT_TTM_PERIOD_OR_VALUE_MISSING')
-    if method.get('currency') != 'CNY' or method.get('amount_unit') != 'CNY':
+    if any(method.get(k) not in (None, '', 'UNKNOWN', 'CNY') for k in ('currency','amount_unit')):
         quality.append('CURRENCY_OR_UNIT_CONFLICT')
+    elif any(method.get(k) != 'CNY' for k in ('currency','amount_unit')):
+        quality.append('CURRENCY_OR_UNIT_UNVERIFIED')
     if method.get('scope_conflict') is True:
         quality.append('CAPITAL_OR_EARNINGS_SCOPE_CONFLICT')
     if method.get('ordinary_share_earnings_verified') is False:
@@ -244,6 +246,7 @@ def fundamental_tags(facts, *, as_of, financial=False):
 
 REASON_LABELS = {
     "CURRENCY_OR_UNIT_CONFLICT":"市值与利润的币种或金额单位冲突",
+    "CURRENCY_OR_UNIT_UNVERIFIED":"市值与利润的币种或金额单位尚未核验",
     "CAPITAL_OR_EARNINGS_SCOPE_CONFLICT":"市值与盈利归属口径冲突",
     "ORDINARY_SHARE_EARNINGS_UNVERIFIED":"普通股收益调整尚未独立核验；仅作已披露归母口径观察",
     "ZERO_OR_MISSING_STANDARD_DEVIATION":"标准差为零或缺失，不能形成上下参考区间",

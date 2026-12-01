@@ -106,6 +106,8 @@ def test_missing_unit_never_grants_retrospective_or_strict(field):
     result=fixed_statistics(points(),as_of=ASOF,calendar=calendar(),legal_start='2010-01-01',years=3,method=descriptor)
     assert not result['retrospective_observation']['eligible']
     assert not result['historical_signal_eligible']
+    assert 'CURRENCY_OR_UNIT_UNVERIFIED' in result['retrospective_observation']['reason_codes']
+    assert 'CURRENCY_OR_UNIT_CONFLICT' not in result['retrospective_observation']['reason_codes']
 
 
 def test_invalid_future_periods_and_revision_order():
@@ -158,3 +160,11 @@ def test_failed_source_keeps_history_but_no_current_observation(project):
     assert item['current_pe'] is not None and item['points']
     assert not item['retrospective_observation']['eligible']
     assert item['statistics']['retrospective_observation']==item['retrospective_observation']
+
+
+def test_unknown_unit_is_unknown_not_an_asserted_conflict():
+    d=diagnostic(); d['unit_unverified']=True
+    result=assess(d)
+    assert result['status']=='UNKNOWN'
+    assert 'CURRENCY_OR_UNIT_UNVERIFIED' in result['reason_codes']
+    assert 'CURRENCY_OR_UNIT_CONFLICT' not in result['reason_codes']

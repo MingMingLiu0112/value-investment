@@ -188,3 +188,16 @@ def test_current_120_threshold_preserves_old_task_and_plan(tmp_path):
     assert resumed['config_snapshot']['min_band_valid_weeks']==104
     assert tasks.repo.read(plan_path)==plan
     assert (tasks.repo.root/plan_path).read_bytes()==before
+
+
+def test_source_failure_count_does_not_conflate_undated_or_unverified_data():
+    from value_investment_agent.application.valuation_observation.build_v1 import batch_outcome
+    failed = dict(entity_type='industry', status='SNAPSHOT_ONLY', point_count=0, source_status='SOURCE_UNAVAILABLE')
+    undated = dict(entity_type='index', status='SNAPSHOT_ONLY', point_count=0, source_status='SNAPSHOT_ONLY')
+    unverified = dict(entity_type='industry', status='SNAPSHOT_ONLY', point_count=0, source_status='MEMBERSHIP_SCOPE_UNVERIFIED')
+    outcome = batch_outcome([failed, undated, unverified], 3)
+    assert outcome['failed_objects'] == 1
+    assert outcome['incomplete_objects'] == 3
+    assert outcome['status'] == 'FAILED'
+    assert batch_outcome([undated, unverified], 2)['failed_objects'] == 0
+    assert batch_outcome([undated, unverified], 2)['status'] == 'BLOCKED'

@@ -112,6 +112,7 @@ export const reasonLabels: Record<string, string> = {
   INVALID_PROFIT_PERIOD_EXCLUDED: "非法/未来利润期间已排除",
   SAME_DATE_PROFIT_CONFLICT: "同日同期间利润冲突待核",
   CURRENCY_OR_UNIT_CONFLICT: "币种/单位冲突",
+  CURRENCY_OR_UNIT_UNVERIFIED: "币种或金额单位尚未核验",
   ORDINARY_SHARE_EARNINGS_UNVERIFIED: "普通股利润权益范围尚未核验",
   PIT_UNVERIFIED: "历史当时可得的数据版本尚未核验",
   EARNINGS_TIME_BASIS_UNVERIFIED: "利润可用时间口径尚未核验",

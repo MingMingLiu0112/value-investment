@@ -26,7 +26,10 @@ def object_complete(entity):
 
 def batch_outcome(entities, target):
     complete = sum(object_complete(e) for e in entities)
-    failed = sum(e.get('status') == 'UNAVAILABLE' or e.get('refresh_status') == 'SOURCE_FAILED_RETAINED_PREVIOUS' for e in entities)
+    failed = sum(e.get('status') == 'UNAVAILABLE'
+                 or e.get('source_status') in {'SOURCE_FAILED', 'FAILED', 'UNAVAILABLE', 'SOURCE_UNAVAILABLE'}
+                 or e.get('component_status') == 'SOURCE_FAILED'
+                 or e.get('refresh_status') == 'SOURCE_FAILED_RETAINED_PREVIOUS' for e in entities)
     usable = sum(e.get('point_count',0)>1 for e in entities)
     status = 'SUCCESS' if target and complete == target else 'PARTIAL' if usable else 'FAILED' if failed else 'BLOCKED'
     return dict(status=status, complete_objects=complete, failed_objects=failed,

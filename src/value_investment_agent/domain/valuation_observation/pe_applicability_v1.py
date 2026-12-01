@@ -63,6 +63,8 @@ def assess_pe_applicability(entity, financial_context, series_diagnostics, resea
         hard.append('CAPITAL_OR_EARNINGS_SCOPE_CONFLICT')
     if d.get('unit_conflict'):
         hard.append('CURRENCY_OR_UNIT_CONFLICT')
+    if d.get('unit_unverified'):
+        missing.append('CURRENCY_OR_UNIT_UNVERIFIED')
     try:
         current_period = date.fromisoformat(current.get('earnings_report_period') or '')
         if earnings is None or current_period > date.fromisoformat(d['as_of']):

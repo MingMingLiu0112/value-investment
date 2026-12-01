@@ -145,7 +145,8 @@ class ObservationReadModel:
             applicability = assess_pe_applicability(entity, financial, dict(current=current,as_of=end,
                 source_refs=method.get('source_refs',[]),profit_points=all_points,windows=windows,
                 scope_conflict=method.get('scope_conflict') is True,
-                unit_conflict=method.get('currency') != 'CNY' or method.get('amount_unit') != 'CNY',
+                unit_conflict=any(method.get(k) not in (None, '', 'UNKNOWN', 'CNY') for k in ('currency','amount_unit')),
+                unit_unverified=any(method.get(k) in (None, '', 'UNKNOWN') for k in ('currency','amount_unit')),
                 business_changes=raw.get('business_changes',[])), policy)
             retrospective = apply_research_purpose(stats, applicability)
             stats['retrospective_observation'] = retrospective
