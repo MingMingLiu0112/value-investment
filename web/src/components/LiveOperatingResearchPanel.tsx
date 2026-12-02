@@ -1015,15 +1015,19 @@ export function ParentCashTaskHistoryView({
                       重验封存终值与融资口径（免费）
                     </Button>
                   )}
-                  <Popconfirm
-                    title="复用已通过的两个阶段，请求新的悲观终值？"
-                    description="按当日预算计费。上界情景单独核算；母公司融资口径未核实时不能进入基准估值。"
-                    onConfirm={() => onContinue(item.task_id, undefined, true)}
-                  >
-                    <Button disabled={busy}>
-                      续跑悲观终值（deepseek-flash）
-                    </Button>
-                  </Popconfirm>
+                  {item.bear_terminal_v3_retry && (
+                    <Popconfirm
+                      title="复用已通过的两个阶段，请求新的悲观终值？"
+                      description="按当日预算计费。上界情景单独核算；母公司融资口径未核实时不能进入基准估值。"
+                      onConfirm={() =>
+                        onContinue(item.task_id, undefined, true)
+                      }
+                    >
+                      <Button disabled={busy}>
+                        续跑悲观终值（deepseek-flash）
+                      </Button>
+                    </Popconfirm>
+                  )}
                 </>
               )}
             {item.terminal_debt_reconciliation && (
