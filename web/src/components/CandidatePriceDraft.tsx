@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import type {
   CandidatePriceAlignment,
   JointCapitalReview,
@@ -528,79 +530,85 @@ export function CandidateAlignmentPanel({
               } as Record<string, string>
             )[text(check.status)] || "状态待核"}
             <p>{text(check.explanation, "未提供检查说明。")}</p>
-            <CheckReconciliation id={check.id} details={check.details} />
-            {check.id === "capital_structure" &&
-              object(check.details) &&
-              object(check.details.szse_capital_export) && (
-                <p>
-                  深交所精确 A 股股本{" "}
-                  {text(check.details.szse_capital_export.ordinary_a_shares)}{" "}
-                  股， 目录日期{" "}
-                  {text(check.details.szse_capital_export.comparison_date)}。
-                  日期来自配对目录元数据。整体对齐状态见本项检查。
-                </p>
+            <DeferredCheckDetails
+              label={`查看${alignmentChecks[check.id as keyof typeof alignmentChecks] || check.id}的来源与计算明细`}
+            >
+              <CheckReconciliation id={check.id} details={check.details} />
+              {check.id === "capital_structure" &&
+                object(check.details) &&
+                object(check.details.szse_capital_export) && (
+                  <p>
+                    深交所精确 A 股股本{" "}
+                    {text(check.details.szse_capital_export.ordinary_a_shares)}{" "}
+                    股， 目录日期{" "}
+                    {text(check.details.szse_capital_export.comparison_date)}。
+                    日期来自配对目录元数据。整体对齐状态见本项检查。
+                  </p>
+                )}
+              {check.id === "distributions" && object(check.details) && (
+                <OpeningActionChain
+                  value={check.details.opening_action_chain}
+                />
               )}
-            {check.id === "distributions" && object(check.details) && (
-              <OpeningActionChain value={check.details.opening_action_chain} />
-            )}
-            {check.id === "capital_structure" && object(check.details) && (
-              <OperatingEventResearch
-                value={check.details.opening_action_research}
-                opening
-              />
-            )}
-            {check.id === "distributions" && object(check.details) && (
-              <BasisFollowup value={check.details.basis_followup} />
-            )}
-            <CheckInputSources id={check.id} details={check.details} />
-            {check.id === "material_events" && object(check.details) && (
-              <>
-                <MissingPublicationWindows
-                  value={check.details.missing_publication_windows}
-                />
-                <UnsignedMaterialitySummary
-                  route={check.details.materiality_review_route}
-                />
-              </>
-            )}
-            {check.id === "financial_updates" && object(check.details) && (
-              <>
-                <FinancialFinancingConflicts
-                  value={check.details.recomputation_closure}
-                />
-                <ParentFinancingSchedule
-                  value={check.details.parent_financing_schedule}
-                />
+              {check.id === "capital_structure" && object(check.details) && (
                 <OperatingEventResearch
-                  value={check.details.financial_update_research}
+                  value={check.details.opening_action_research}
+                  opening
                 />
-              </>
-            )}
-            {check.id === "material_events" && object(check.details) && (
-              <OperatingEventResearch
-                value={check.details.operating_event_research}
-              />
-            )}
-            {check.id === "material_events" && object(check.details) && (
-              <CandidateEventImpact
-                value={check.details.candidate_event_impact}
-              />
-            )}
-            <details>
-              <summary>检查原因代码</summary>
-              <Reasons value={check.reason_codes} />
-            </details>
-            <AlignmentEvidence value={check.evidence_bindings} />
-            {object(check.details) && (
+              )}
+              {check.id === "distributions" && object(check.details) && (
+                <BasisFollowup value={check.details.basis_followup} />
+              )}
+              <CheckInputSources id={check.id} details={check.details} />
+              {check.id === "material_events" && object(check.details) && (
+                <>
+                  <MissingPublicationWindows
+                    value={check.details.missing_publication_windows}
+                  />
+                  <UnsignedMaterialitySummary
+                    route={check.details.materiality_review_route}
+                  />
+                </>
+              )}
+              {check.id === "financial_updates" && object(check.details) && (
+                <>
+                  <FinancialFinancingConflicts
+                    value={check.details.recomputation_closure}
+                  />
+                  <ParentFinancingSchedule
+                    value={check.details.parent_financing_schedule}
+                  />
+                  <OperatingEventResearch
+                    value={check.details.financial_update_research}
+                  />
+                </>
+              )}
+              {check.id === "material_events" && object(check.details) && (
+                <OperatingEventResearch
+                  value={check.details.operating_event_research}
+                />
+              )}
+              {check.id === "material_events" && object(check.details) && (
+                <CandidateEventImpact
+                  value={check.details.candidate_event_impact}
+                />
+              )}
               <details>
-                <summary>核验细节 · {check.id}</summary>
-                <pre
-                  style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                >
-                  {JSON.stringify(check.details, null, 2)}
-                </pre>
+                <summary>检查原因代码</summary>
+                <Reasons value={check.reason_codes} />
               </details>
-            )}
+              <AlignmentEvidence value={check.evidence_bindings} />
+              {object(check.details) && (
+                <details>
+                  <summary>核验细节 · {check.id}</summary>
+                  <pre
+                    style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                  >
+                    {JSON.stringify(check.details, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </DeferredCheckDetails>
           </li>
         ))}
       </ol>
@@ -820,6 +828,22 @@ function CheckInputSources({ id, details }: { id: string; details: unknown }) {
         );
       })}
     </section>
+  );
+}
+
+function DeferredCheckDetails({
+  children,
+  label,
+}: {
+  children: React.ReactNode;
+  label: string;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>{label}</summary>
+      {expanded ? children : null}
+    </details>
   );
 }
 
