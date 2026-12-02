@@ -319,6 +319,103 @@ def test_cross_date_manual_arithmetic_cannot_grant_native_alignment(reconciliati
     assert result["action"] == "no_order"
 
 
+def test_versioned_cross_date_no_action_requires_complete_native_chain(reconciliation, monkeypatch):
+    case = reconciliation
+    case["ledger"]["schema_version"] = "pending-candidate-basis-reconciliation-v2-no-action"
+    case["windows"][0].update(source_integrity_verified=True, coverage_status="COMPLETE")
+    case["analysis"]["research_as_of"] = "2020-01-02"
+    case["anchor"]["available_at"] = "2020-01-02T00:00:00+00:00"
+    case["analysis"]["source_catalog"][0]["source_available_at"] = case["anchor"]["available_at"]
+    from value_investment_agent.infrastructure.filings import pdf_text
+    opening_text = ("证券代码：600519 TEST_ONLY 2020年1月1日股份总数100股。"
+        "2020年1月2日股份总数100股。"
+        "2020年1月1日无尚未实施的股本变动及利润分配方案。")
+    monkeypatch.setattr(pdf_text, "extract_pages", lambda path: [opening_text])
+    case["anchor"]["excerpt"] = opening_text
+    case["ledger"]["opening_shares"]["evidence"] = [case["anchor"]]
+    case["ledger"]["closing_shares"]["evidence"] = [case["anchor"]]
+    case["ledger"]["opening_pending_actions"]["evidence"] = [case["anchor"]]
+    report = dict(status="NATIVE_REPORT_FIELDS_VERIFIED", published_date="2020-01-02",
+        terms=dict(period_end="2020-01-02", ordinary_shares="100"),
+        binding=dict(path="runtime/closing.pdf", sha256="1" * 64))
+    case["analysis"]["source_catalog"].append(dict(kind="official_issuer_filing",
+        local_path=report["binding"]["path"], sha256=report["binding"]["sha256"],
+        location="https://static.cninfo.com.cn/finalpage/2020-01-02/456.PDF",
+        issuer_identity=dict(security_code="600519"),
+        source_available_at="2020-01-02T06:00:00+00:00"))
+
+    def native_fields(*args, **kwargs):
+        return dict(reports=[report], closing_capital=service._close_report_checkpoint([report], date(2020, 1, 2)),
+                    distribution_inclusion=dict(comparisons=[]))
+
+    monkeypatch.setattr(service, "_native_basis_fields", native_fields)
+    good = reconcile(case)
+    assert good["status"] == "RECONCILED"
+    assert good["current_price_basis_compatible"] is True
+    assert good["period_cash_coverage_complete"] is True
+    assert good["cross_date_action_facts"]["schema_version"] == "cross-date-action-facts-v2-no-action"
+    assert good["cross_date_action_facts"]["effective_action_continuity_proven"] is True
+    assert good["formal_eligibility"] is False and good["action"] == "no_order"
+
+    affirmative = opening_text
+    for nonproof in ("并非无尚未实施的股本变动及利润分配方案。",
+                     "若无尚未实施的股本变动及利润分配方案。",
+                     "《无尚未实施的股本变动及利润分配方案》。"):
+        opening_text = affirmative.replace("无尚未实施的股本变动及利润分配方案。", nonproof)
+        case["anchor"]["excerpt"] = opening_text
+        assert not reconcile(case)["current_price_basis_compatible"]
+    opening_text = affirmative
+    case["anchor"]["excerpt"] = opening_text
+
+    case["windows"][0]["scan_to"] = "2020-01-01"
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["windows"][0]["scan_to"] = "2020-01-02"
+    case["windows"][0]["source_integrity_verified"] = False
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["windows"][0]["source_integrity_verified"] = True
+    case["ledger"]["opening_pending_actions"] = None
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["ledger"]["opening_pending_actions"] = dict(as_of="2020-01-01",
+        pending_action_ids=[], rationale="TEST_ONLY", evidence=[case["anchor"]])
+    report["terms"]["ordinary_shares"] = "101"
+    assert not reconcile(case)["current_price_basis_compatible"]
+    report["terms"]["ordinary_shares"] = "100"
+    case["ledger"]["distributions"] = [cash(case, in_period=True)]
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["ledger"]["distributions"] = []
+    case["analysis"]["source_catalog"][-1]["source_available_at"] = "2020-01-03T08:00:00+00:00"
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["analysis"]["source_catalog"][-1]["source_available_at"] = "2020-01-02T06:00:00+00:00"
+    case["analysis"]["source_catalog"][-1]["source_available_at"] = "2020-01-02T07:30:00+00:00"
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["analysis"]["source_catalog"][-1]["source_available_at"] = "2020-01-02T06:00:00+00:00"
+    closing_source = case["analysis"]["source_catalog"].pop()
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["analysis"]["source_catalog"].append(closing_source)
+    late_pdf = case["root"] / "runtime/late-pending.pdf"
+    late_pdf.write_bytes((case["root"] / case["anchor"]["binding"]["path"]).read_bytes())
+    late_ref = dict(path="runtime/late-pending.pdf", sha256=sha256_file(late_pdf))
+    late_anchor = dict(case["anchor"], binding=late_ref,
+        source_url="https://static.cninfo.com.cn/finalpage/2020-01-01/789.PDF",
+        available_at="2020-01-03T00:00:00+00:00")
+    case["analysis"]["source_catalog"].append(dict(kind="official_issuer_filing",
+        local_path=late_ref["path"], sha256=late_ref["sha256"],
+        location=late_anchor["source_url"], issuer_identity=dict(security_code="600519"),
+        source_available_at=late_anchor["available_at"]))
+    case["ledger"]["opening_pending_actions"]["evidence"] = [late_anchor]
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["ledger"]["opening_pending_actions"]["evidence"] = [case["anchor"]]
+    case["analysis"]["source_catalog"].pop()
+    case["windows"][0]["announcements"] = [dict(announcement_id="TEST_ONLY_EVENT",
+        title="TEST_ONLY 需核公告", published_at="2020-01-02T01:00:00+00:00",
+        evidence_refs=[dict(case["anchor"]["binding"], source_url=case["anchor"]["source_url"])])]
+    case["windows"][0]["acquired_at"] = "2020-01-02T08:00:00+00:00"
+    assert not reconcile(case)["current_price_basis_compatible"]
+    case["windows"][0]["announcements"] = []
+    case["ledger"]["schema_version"] = "pending-candidate-basis-reconciliation-v1"
+    assert not reconcile(case)["current_price_basis_compatible"]
+
+
 @pytest.mark.parametrize("closing_values,expected_status,expected_gap", [
     (["100", "100"], "EXACT_REPORT_DATE_SHARES_VERIFIED", None),
     (["105"], "EXACT_REPORT_DATE_SHARES_VERIFIED", "NATIVE_CLOSING_SHARE_COUNT_DIFFERS_FROM_ROLLFORWARD"),

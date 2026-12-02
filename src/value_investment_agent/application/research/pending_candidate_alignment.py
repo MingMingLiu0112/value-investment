@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
 import json
 import re
@@ -768,7 +768,8 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
 
     ledger = load_json_object(read(ref), "candidate public basis reconciliation")
     start = _day(analysis["valuation_date"])
-    if (ledger["schema_version"] != "pending-candidate-basis-reconciliation-v1"
+    if (ledger["schema_version"] not in {"pending-candidate-basis-reconciliation-v1",
+                                           "pending-candidate-basis-reconciliation-v2-no-action"}
             or ledger["candidate_binding"] != analysis["review_binding"]["candidate_binding"]
             or ledger["input_descriptor_sha256"] != analysis["input_descriptor_sha256"]
             or _day(ledger["valuation_date"]) != start
@@ -1080,6 +1081,7 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                 context.prec = 80
                 unconsumed_period_cash -= Decimal(cash_rows[index]["arithmetic_cash_per_share"])
     pending = ledger.get("opening_pending_actions")
+    opening_no_pending_verified = False
     if pending is None:
         gaps.append("OPENING_PENDING_ACTION_STATE_UNVERIFIED")
     else:
@@ -1090,8 +1092,19 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
         opening_text = anchors(pending["evidence"], dates=[start])
         # An empty list alone never certifies absence. Require an explicit public
         # statement denying outstanding capital/distribution implementations.
-        if not pending["pending_action_ids"] and not any(term in "".join(opening_text.split()) for term in
-                ("无尚未实施的股本变动及利润分配方案", "不存在尚未实施的股本变动及利润分配方案")):
+        compact_opening = "".join(opening_text.split())
+        no_pending_terms = ("无尚未实施的股本变动及利润分配方案",
+                            "不存在尚未实施的股本变动及利润分配方案")
+        # Keep the historical v1 presence check unchanged.  V2 positive proof
+        # requires a standalone affirmative issuer sentence for the exact date;
+        # a quoted, conditional or negated occurrence of the words is not proof.
+        no_pending_words_seen = any(term in compact_opening for term in no_pending_terms)
+        day_pattern = (rf"(?:{start.isoformat()}|{start.year}年{start.month}月{start.day}日|"
+                       rf"{start.year}年{start.month:02}月{start.day:02}日)")
+        opening_no_pending_verified = (not pending["pending_action_ids"] and re.search(
+            rf"(?:^|[。；])(?:截至)?{day_pattern}(?:公司)?(?:"
+            rf"{'|'.join(no_pending_terms)})(?:[。；]|$)", compact_opening) is not None)
+        if not pending["pending_action_ids"] and not no_pending_words_seen:
             gaps.append("OPENING_NO_PENDING_ACTION_STATEMENT_NOT_PROVEN")
         if pending["pending_action_ids"]:
             gaps.append("OPENING_PENDING_ACTION_CHAIN_REQUIRES_REVIEW")
@@ -1309,9 +1322,75 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                 same_basis = False
     if same_basis:
         closing_value = opening_value
-    compatible = same_basis
+    # The v1 ledger keeps its historical fail-closed cross-date semantics.  A
+    # separately versioned ledger can prove the narrow no-action interval; an
+    # empty researcher ledger or an exact endpoint alone never suffices.
+    no_action_v2_gaps = {
+        "NATIVE_CLOSING_SHARES_OPENING_CONTINUITY_UNVERIFIED",
+        "OPENING_PENDING_SCHEMES_AND_EFFECTIVE_ACTION_CHAIN_INCOMPLETE",
+        "PERIOD_DISTRIBUTION_COVERAGE_AND_MODEL_INCLUSION_UNVERIFIED",
+        "CROSS_DATE_NATIVE_CAPITAL_AND_DISTRIBUTION_CLOSURE_NOT_SUPPORTED",
+    }
+    no_action_source_clock = False
+    if ledger["schema_version"] == "pending-candidate-basis-reconciliation-v2-no-action":
+        close_cutoff = datetime.combine(end, time(15, 0), tzinfo=CHINA)
+        consumed_sources = {(source["path"], source["sha256"])
+                            for source in analysis["source_bindings"]}
+        no_action_sources = [
+            source for source in analysis.get("source_catalog", [])
+            if (source.get("local_path"), source.get("sha256")) in consumed_sources
+        ]
+        closing_sources = [
+            (path, digest, available_at)
+            for (path, digest, _), available_at in native_sources.items()
+            if any(report["evidence_binding"] == {"path": path, "sha256": digest}
+                   for report in native_fields["closing_capital"].get("anchors", []))
+        ]
+        decisive_anchors = [*opening["evidence"],
+                            *((ledger.get("closing_shares") or {}).get("evidence") or []),
+                            *(pending["evidence"] if pending is not None else [])]
+        anchor_clocks = [
+            (datetime.fromisoformat(anchor["available_at"]),
+             datetime.fromisoformat(native_sources[(anchor["binding"]["path"],
+                 anchor["binding"]["sha256"], anchor["source_url"])]))
+            for anchor in decisive_anchors
+        ]
+        no_action_source_clock = (
+            bool(no_action_sources)
+            and bool(native_fields["closing_capital"].get("anchors"))
+            and len(closing_sources) == len(native_fields["closing_capital"]["anchors"])
+            and bool(anchor_clocks)
+            and _day(analysis["research_as_of"]) <= end
+            and all(stamp <= close_cutoff and native_stamp <= close_cutoff
+                    for stamp, native_stamp in anchor_clocks)
+            and all(datetime.fromisoformat(source["source_available_at"]) <= close_cutoff
+                    for source in no_action_sources)
+            and all(datetime.fromisoformat(stamp) <= close_cutoff
+                    for _, _, stamp in closing_sources)
+        )
+    cross_date_no_action = (
+        ledger["schema_version"] == "pending-candidate-basis-reconciliation-v2-no-action"
+        and start < end and native_opening and opening_no_pending_verified
+        and no_action_source_clock
+        and closing_status == "EXACT_REPORT_DATE_SHARES_VERIFIED"
+        and closing_value == opening_value == total
+        and not actions and not cash_rows and not announced
+        and not observed_cash and not observed_cancellations
+        and period_cash == unconsumed_period_cash == 0
+        and bool(windows)
+        and all(w.get("source_integrity_verified") is True
+                and w.get("full_calendar_window_elapsed") is True
+                and w.get("coverage_status") == "COMPLETE"
+                and not w["announcements"]
+                and _day(w["scan_to"]) <= end for w in windows)
+        and _continuous_publication_window(complete_windows, start, end)
+        and all(gap in no_action_v2_gaps for gap in gaps)
+    )
+    if cross_date_no_action:
+        gaps = [gap for gap in gaps if gap not in no_action_v2_gaps]
+    compatible = same_basis or cross_date_no_action
     arithmetic_complete = closing_value is not None
-    if start < end:
+    if start < end and not cross_date_no_action:
         gaps.append("CROSS_DATE_NATIVE_CAPITAL_AND_DISTRIBUTION_CLOSURE_NOT_SUPPORTED")
     if actions:
         gaps.append("EFFECTIVE_SHARE_ACTION_REQUIRES_CANDIDATE_RECOMPUTATION")
@@ -1343,7 +1422,18 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             action_rows=action_rows, cash_rows=cash_rows, cancellations=observed_cancellations,
             cash_implementations=observed_cash,
         )
-    return dict(status="RECONCILED" if same_basis else "PARTIAL", arithmetic_status="RECONCILED" if arithmetic_complete else "PARTIAL",
+        if cross_date_no_action:
+            cross_date_facts["cross_date_action_facts"].update(
+                schema_version="cross-date-action-facts-v2-no-action",
+                status="VERIFIED_NO_IN_PERIOD_ACTION",
+                effective_action_continuity_proven=True,
+                current_price_basis_compatible=True,
+                reason_codes=[],
+                proof_scope="EXACT_NATIVE_ENDPOINT_AND_COMPLETE_NO_ANNOUNCEMENT_WINDOW",
+                historical_signal_eligible=False,
+                proof_timing="LATER_VERIFIED_PUBLIC_SOURCE_RECONSTRUCTION_NOT_PIT",
+            )
+    return dict(status="RECONCILED" if compatible else "PARTIAL", arithmetic_status="RECONCILED" if arithmetic_complete else "PARTIAL",
         scope="SOURCE_BOUND_PUBLIC_RESEARCH_ARITHMETIC_NOT_FIELD_OR_MATERIALITY_APPROVAL", action="no_order",
         opening_shares=str(opening_value), calculated_closing_shares=str(total),
         opening_shares_semantics="NATIVE_CONSUMED_FACT_MATCHED" if native_opening else "NOT_VERIFIED",
@@ -1355,15 +1445,15 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             period_cash > 0 and unconsumed_period_cash == 0
             and all(row["status"] == "MATCHED" for row in observed_cash)
         ),
-        period_cash_coverage_complete=same_basis,
-        native_basis_semantics_verified=same_basis,
+        period_cash_coverage_complete=compatible,
+        native_basis_semantics_verified=compatible,
         native_source_consumption=native_fields,
         covered_cash_implementations=observed_cash,
         covered_share_cancellations=observed_cancellations,
         szse_exact_closing_capital_observation=deepcopy(closing_export),
         rounded_capital_observation=rounded_capital,
         closing_market_value_corroboration=market_value_capital,
-        engineering_gap=None if same_basis else (
+        engineering_gap=None if compatible else (
             "已消费期初原件；跨日期股本连续性仍缺原生有效行动链消费者，不能仅补同日报告或人工无变动标志放行。"
             if native_fields["reports"] else "绑定原件尚未匹配已支持的正式中报股本及分配字段。"),
         current_price_basis_compatible=compatible, formal_eligibility=False,
