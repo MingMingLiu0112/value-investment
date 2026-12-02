@@ -47,7 +47,7 @@ BASE_INVESTMENT_RECEIPTS_V1 = "PARENT_YTD_ACTUAL_ONLY_V1"
 BASE_CAPITAL_EVIDENCE_V1 = "PARENT_CAPITAL_EVIDENCE_REVIEW_V1"
 STATES = {"QUEUED", "RUNNING", "FAILED", "SUCCEEDED", "CANCELLED"}
 # Hash of normalized service bytes with this one revision literal zeroed.
-REVIEWED_CAPITAL_SERVICE = "1a862e377c98ec445e5d1b68bcfc2dafc741cd2535eb95363d0803a52f4e1d9e"
+REVIEWED_CAPITAL_SERVICE = "97cba613472b2a89aac1dc4a92a71c45de6008815f8d1fef3052366597d4aaf7"
 
 
 def _complete_sealed_operating_wire_v1(response, request):
@@ -1233,6 +1233,13 @@ class ParentCashTaskServiceV3(ResearchTaskService):
             # Blocking request reconstruction also invalidates reuse of the old Base policy.
             raise ValueError("PARENT_V3_BASE_CAPITAL_EVIDENCE_REVIEW_BLOCKED")
         wire = ParentCashTaskServiceV3._base_wire(spec, stage, request, root=root)
+        if stage == "terminal" and spec.get("terminal_json_wire") == "STRICT_JSON_V1":
+            anchors = ", ".join(sorted(json.loads(request.user)["source_context"]["facts"]))
+            wire = replace(wire, transport_output_contract=wire.transport_output_contract +
+                " Return one complete, syntactically valid JSON object with every closing "
+                "brace and comma. evidence_anchors must be one JSON array of strings; "
+                "do not concatenate two arrays. Use only these source evidence IDs: " + anchors +
+                ". Do not invent an evidence ID, amount, payout or approval to pass validation.")
         if (stage == "policy" and spec.get("base_investment_receipts_wire") == BASE_INVESTMENT_RECEIPTS_V1
                 and json.loads(request.user)["scenario"] == "base"):
             payload = json.loads(request.user)
@@ -2294,6 +2301,9 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                         "BASE_POLICY_PARENT_V3_MANDATORY_CASH_CLASSIFICATION_INVALID"
                     and old_spec.get("mandatory_cash_classification") == "DISJOINT_V1"):
                 trial_spec["mandatory_cash_classification"] = "DISJOINT_V2"
+            if (replay_from_stage == "bear.terminal"
+                    and old_state.get("error_code") == "BEAR_TERMINAL_PARENT_V3_INVALID_JSON"):
+                trial_spec["terminal_json_wire"] = "STRICT_JSON_V1"
             if "conditional_financing_stress" in old_spec:
                 trial_spec["conditional_financing_stress"] = old_spec["conditional_financing_stress"]
                 trial_spec["financing_wire_sha256"] = old_spec["financing_wire_sha256"]
@@ -2509,6 +2519,8 @@ class ParentCashTaskServiceV3(ResearchTaskService):
         elif "operating_series_wire" in trial_spec:
             spec["operating_series_wire"] = trial_spec["operating_series_wire"]
         if seed is not None:
+            if "terminal_json_wire" in trial_spec:
+                spec["terminal_json_wire"] = trial_spec["terminal_json_wire"]
             if gross_capex_plan_binding is not None:
                 spec.update(gross_capex_plan_binding=trial_spec["gross_capex_plan_binding"],
                             gross_capex_cutoff=trial_spec["gross_capex_cutoff"])

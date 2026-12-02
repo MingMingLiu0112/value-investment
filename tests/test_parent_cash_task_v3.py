@@ -91,6 +91,25 @@ def test_sealed_financing_commentary_is_not_an_annual_cash_input():
         target._strip_sealed_financing_commentary_v1(duplicate, request)
 
 
+def test_terminal_json_wire_is_versioned_and_limits_evidence_ids(monkeypatch):
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class Wire:
+        transport_output_contract: str = "original"
+
+    monkeypatch.setattr(target.ParentCashTaskServiceV3, "_base_wire",
+                        lambda spec, stage, request, root=None: Wire())
+    request = types.SimpleNamespace(user=json.dumps({
+        "scenario": "bear", "source_context": {"facts": {"cash": {}, "profit": {}}}}))
+    original = target.ParentCashTaskServiceV3._legacy_wire({}, "terminal", request)
+    revised = target.ParentCashTaskServiceV3._legacy_wire(
+        {"terminal_json_wire": "STRICT_JSON_V1"}, "terminal", request)
+    assert original.transport_output_contract == "original"
+    assert "cash, profit" in revised.transport_output_contract
+    assert "do not concatenate two arrays" in revised.transport_output_contract
+
+
 @pytest.mark.parametrize(("amounts", "error"), [
     (["100", "20", "1"], "COUPON_COVERAGE_LOW:2026"),
     (["125", "0", "1"], "COUPON_COVERAGE_LOW:2027"),
