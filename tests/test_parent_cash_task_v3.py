@@ -26,6 +26,71 @@ def term(count):
         reopen_condition="Reopen on new official filing")
 
 
+def test_sealed_operating_wire_repair_is_exact_and_preserves_values():
+    request = types.SimpleNamespace(user=json.dumps({"required_fields": ["revenue", "cost", "other_operating_cash"]}))
+    original = {"years": list(range(2026, 2036)), "series": {
+        "revenue": {"values": ["100"] * 10},
+        "cost": {"values": ["60"] * 10},
+        "other_operating_cash": {"values": ["20"] * 10},
+        "annual_notes": ["source-bound note"] * 10,
+        "scenario_review": ["rationale", "counter", "reopen"],
+    }}
+    raw = json.dumps(original, separators=(",", ":"))[:-1]
+    response = LLMResponse(text=raw, model_id="deepseek-flash", prompt_tokens=1,
+                           completion_tokens=1, tool_calls=[])
+    repaired = target._complete_sealed_operating_wire_v1(response, request)
+    assert response.text == raw
+    value = json.loads(repaired.text)
+    assert set(value) == {"years", "series", "annual_notes", "scenario_review"}
+    assert value["series"]["revenue"]["values"] == ["100"] * 10
+    assert value["annual_notes"] == original["series"]["annual_notes"]
+    assert repaired.prompt_tokens == response.prompt_tokens
+
+
+def test_sealed_operating_wire_repair_rejects_other_malformed_and_duplicate_json():
+    request = types.SimpleNamespace(user=json.dumps({"required_fields": ["revenue"]}))
+    def wrapped(text):
+        return LLMResponse(text=text, model_id="deepseek-flash", prompt_tokens=1,
+                           completion_tokens=1, tool_calls=[])
+    for raw in ('{"years":[],"series":{"revenue":{}}',
+                '{"years":[],"series":{"revenue":{},"annual_notes":[]}} garbage'):
+        response = wrapped(raw)
+        assert target._complete_sealed_operating_wire_v1(response, request) is response
+    with pytest.raises(ValueError, match="CONFLICTING_JSON_KEY"):
+        target._complete_sealed_operating_wire_v1(
+            wrapped('{"years":[],"series":{"revenue":{},"revenue":{},"annual_notes":[],"scenario_review":[]}}'),
+            request)
+
+
+def test_sealed_financing_commentary_is_not_an_annual_cash_input():
+    request = types.SimpleNamespace(user=json.dumps({"required_fields": ["cash_floor"]}))
+    original = {"years": [2026], "series": {"cash_floor": {"values": ["5000000000.00"]}},
+                "terminal_policy": {"terminal_assumption": "unverified continuation"}}
+    response = LLMResponse(text=json.dumps(original), model_id="deepseek-flash",
+                           prompt_tokens=3, completion_tokens=5, tool_calls=[])
+    derived = target._strip_sealed_financing_commentary_v1(response, request)
+    assert json.loads(derived.text) == {"years": [2026], "series": original["series"]}
+    assert json.loads(response.text) == original
+    assert derived.completion_tokens == response.completion_tokens
+    with_more_commentary = {**original, "operating_policy_response": "conditional cash bridge",
+                            "residual_events": "unresolved funding"}
+    extra_response = LLMResponse(text=json.dumps(with_more_commentary), model_id="deepseek-flash",
+                                 prompt_tokens=3, completion_tokens=5, tool_calls=[])
+    assert json.loads(target._strip_sealed_financing_commentary_v1(
+        extra_response, request).text) == {"years": [2026], "series": original["series"]}
+    for bad in ({**original, "extra": "unrequested"},
+                {**original, "series": {"cash_floor": original["series"]["cash_floor"],
+                                         "new_borrowing": {"values": ["1"]}}}):
+        rejected = LLMResponse(text=json.dumps(bad), model_id="deepseek-flash",
+                               prompt_tokens=3, completion_tokens=5, tool_calls=[])
+        assert target._strip_sealed_financing_commentary_v1(rejected, request) is rejected
+    duplicate = LLMResponse(text='{"years":[2026],"series":{"cash_floor":{}},'
+                           '"terminal_policy":{"x":1,"x":2}}', model_id="deepseek-flash",
+                            prompt_tokens=3, completion_tokens=5, tool_calls=[])
+    with pytest.raises(ValueError, match="CONFLICTING_JSON_KEY"):
+        target._strip_sealed_financing_commentary_v1(duplicate, request)
+
+
 @pytest.mark.parametrize(("amounts", "error"), [
     (["100", "20", "1"], "COUPON_COVERAGE_LOW:2026"),
     (["125", "0", "1"], "COUPON_COVERAGE_LOW:2027"),

@@ -47,7 +47,66 @@ BASE_INVESTMENT_RECEIPTS_V1 = "PARENT_YTD_ACTUAL_ONLY_V1"
 BASE_CAPITAL_EVIDENCE_V1 = "PARENT_CAPITAL_EVIDENCE_REVIEW_V1"
 STATES = {"QUEUED", "RUNNING", "FAILED", "SUCCEEDED", "CANCELLED"}
 # Hash of normalized service bytes with this one revision literal zeroed.
-REVIEWED_CAPITAL_SERVICE = "1941d49b09741beb759f84301fc4c8efdcf1b496968ecf5b89c1931928b029ab"
+REVIEWED_CAPITAL_SERVICE = "1a862e377c98ec445e5d1b68bcfc2dafc741cd2535eb95363d0803a52f4e1d9e"
+
+
+def _complete_sealed_operating_wire_v1(response, request):
+    """Repair one exact transport nesting error; leave all economic values intact."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("PARENT_V2_CONFLICTING_JSON_KEY")
+            result[key] = value
+        return result
+
+    try:
+        json.loads(response.text, object_pairs_hook=unique)
+        return response
+    except json.JSONDecodeError:
+        pass
+    try:
+        value = json.loads(response.text + "}", object_pairs_hook=unique)
+    except json.JSONDecodeError:
+        return response
+    fields = set(json.loads(request.user)["required_fields"])
+    if (not isinstance(value, dict) or set(value) != {"years", "series"}
+            or not isinstance(value["series"], dict)
+            or set(value["series"]) != fields | {"annual_notes", "scenario_review"}):
+        return response
+    series = dict(value["series"])
+    notes = series.pop("annual_notes")
+    review = series.pop("scenario_review")
+    repaired = dict(years=value["years"], series=series,
+                    annual_notes=notes, scenario_review=review)
+    return replace(response, text=json.dumps(repaired, ensure_ascii=False, separators=(",", ":")))
+
+
+def _strip_sealed_financing_commentary_v1(response, request):
+    """Keep the sealed commentary, consume only the requested annual cash terms."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("PARENT_V2_CONFLICTING_JSON_KEY")
+            result[key] = value
+        return result
+
+    try:
+        value = json.loads(response.text, object_pairs_hook=unique)
+    except json.JSONDecodeError:
+        return response
+    required = set(json.loads(request.user)["required_fields"])
+    if not isinstance(value, dict):
+        return response
+    commentary = set(value) - {"years", "series"}
+    if (not commentary or not commentary <= {"terminal_policy", "operating_policy_response", "residual_events"}
+            or any(not isinstance(value[key], (str, dict)) or not value[key] for key in commentary)
+            or not isinstance(value.get("series"), dict) or set(value["series"]) != required
+            or "years" not in value):
+        return response
+    return replace(response, text=json.dumps({"years": value["years"], "series": value["series"]},
+                                             ensure_ascii=False, separators=(",", ":")))
 
 
 _PRE_UNNUMBERED_HASHES = {
@@ -842,6 +901,9 @@ class ParentCashTaskServiceV3(ResearchTaskService):
         reviewed = current.get(__name__) == _hash(raw) and _hash(normalized) == REVIEWED_CAPITAL_SERVICE
         # Preserve exact request reconstruction for the previous service revision.
         previous_service = {
+            "83cf61353f46348e9d45a8738fc2b1882b6c7a8561cdd5d48c03c046f4abaf96",
+            "04d5f3c069b78392f0a6b422c802f89c32e91acd8741d8ac696579f6fe48aaa6",
+            "6978c6d720270a66889aba8f6eaf3941aa54f4448bec20542dc6aebd22f80547",
             "a3a521cd32189774adfb2d21961b366cda717ec40fb5e332c30a89082010c2d9",
             "08fdf5df1a98d5dfbdb599defa26fd79b448d8355ad4354e2bdca8d435ac4b0b",
             "3ea85bf7c28272095df7bc84cd328376eea28c626736f8f12bddb6299b3cbbf4",
@@ -1144,7 +1206,7 @@ class ParentCashTaskServiceV3(ResearchTaskService):
     @staticmethod
     def _uses_disjoint_cash(spec, request):
         variant = spec.get("mandatory_cash_classification")
-        return variant == "DISJOINT_V1" or (
+        return variant in {"DISJOINT_V1", "DISJOINT_V2"} or (
             variant == "BULL_DISJOINT_V1" and json.loads(request.user)["scenario"] == "bull")
 
     @staticmethod
@@ -1246,8 +1308,14 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                 "NONE", "NON_FINANCING", "FINANCING_INTEREST"]},
         }
         term["required"].append("cash_class_by_year")
+        clarification = (
+            " Other mandatory cash is a nonnegative cash use outside operating cash, "
+            "capex, commitments and financing. Never put a negative operating-cash "
+            "residual there; that belongs to the operating forecast. If an amount "
+            "cannot be supported, leave it at zero with the uncertainty stated."
+            if spec.get("mandatory_cash_classification") == "DISJOINT_V2" else "")
         return replace(wire, output_schema=schema,
-            transport_output_contract=wire.transport_output_contract +
+            transport_output_contract=wire.transport_output_contract + clarification +
             " Exception to the exact common term keys: other_mandatory_cash also requires "
             "cash_class_by_year with one entry per year. Use NONE only for a zero amount, "
             "NON_FINANCING for evidenced non-financing mandatory costs, and FINANCING_INTEREST "
@@ -1655,6 +1723,8 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                     raise ValueError("PARENT_V3_TERMINAL_INVESTMENT_CASH_ANCHOR_REQUIRED")
 
     def _parse_stage(self, spec, stage, response, request, source_fingerprint):
+        if stage == "operating" and spec.get("scenario_terminal_distribution_wire") is True:
+            response = _complete_sealed_operating_wire_v1(response, request)
         plan = self._gross_capex_plan(spec, stage, request, self.root)
         if plan is not None:
             response = aggregate_capex.private_legacy_response(response, stage, plan,
@@ -1667,6 +1737,8 @@ class ParentCashTaskServiceV3(ResearchTaskService):
             response = self._strip_mandatory_cash_classification(response)
         if stage == "policy" and "conditional_financing_stress" in spec:
             wire = self._wire(spec, stage, request, root=self.root)
+            if spec.get("scenario_terminal_distribution_wire") is True:
+                response = _strip_sealed_financing_commentary_v1(response, wire)
             response = fixed_financing.merge_financing_policy_response(response, wire)
         if (stage == "terminal" and spec.get("terminal_parent_cash_method") in {"ACCRUAL_SPLIT_V1", "ACCRUAL_SPLIT_V2"}
                 and json.loads(request.user)["scenario"] == "base"):
@@ -2217,6 +2289,11 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                 trial_spec["scenario_interest_wire"] = old_spec["scenario_interest_wire"]
             if "mandatory_cash_classification" in old_spec:
                 trial_spec["mandatory_cash_classification"] = old_spec["mandatory_cash_classification"]
+            if (replay_from_stage == "base.policy"
+                    and old_state.get("error_code") ==
+                        "BASE_POLICY_PARENT_V3_MANDATORY_CASH_CLASSIFICATION_INVALID"
+                    and old_spec.get("mandatory_cash_classification") == "DISJOINT_V1"):
+                trial_spec["mandatory_cash_classification"] = "DISJOINT_V2"
             if "conditional_financing_stress" in old_spec:
                 trial_spec["conditional_financing_stress"] = old_spec["conditional_financing_stress"]
                 trial_spec["financing_wire_sha256"] = old_spec["financing_wire_sha256"]
@@ -2569,6 +2646,45 @@ class ParentCashTaskServiceV3(ResearchTaskService):
         directory = self._directory(task_id)
         with self._lock(directory):
             spec, state, binding = self._load(task_id, recover=True)
+            if (spec.get("scenario_terminal_distribution_wire") is True
+                    and state["status"] == "FAILED"
+                    and state.get("error_code") == "BEAR_OPERATING_PARENT_V3_INVALID_JSON"
+                    and not state["responses"] and len(state.get("returned_responses", ())) == 1
+                    and len(state["reservations"]) == 1
+                    and all(row["status"] == "SETTLED" for row in state["reservations"].values())):
+                original = state["returned_responses"][0]
+                packet = self._bound(original)
+                if (packet.get("scenario") != "bear.operating"
+                        or next(iter(state["reservations"].values()))["scenario"] != "bear.operating"):
+                    raise ValueError("PARENT_V3_TRANSPORT_REPAIR_SOURCE_INVALID")
+                repaired = deepcopy(state)
+                repaired["responses"] = {"bear.operating": original}
+                self._drafts(spec, repaired, now)
+                state, binding = self._save(spec, repaired, binding, now,
+                    status="QUEUED", error_code=None,
+                    transport_repair=dict(version="sealed-operating-wire-v1",
+                                          original_response=original, action="no_order"))
+                return self._view(spec, state, binding, now)
+            if (spec.get("scenario_terminal_distribution_wire") is True
+                    and state["status"] == "FAILED"
+                    and state.get("error_code") == "BEAR_POLICY_PARENT_V3_FINANCING_WIRE_RESPONSE_INVALID"
+                    and "bear.operating" in state["responses"]
+                    and "bear.policy" not in state["responses"]
+                    and state.get("returned_responses")
+                    and len(state["reservations"]) == len(state["returned_responses"])
+                    and all(row["status"] == "SETTLED" for row in state["reservations"].values())):
+                original = state["returned_responses"][-1]
+                packet = self._bound(original)
+                if packet.get("scenario") != "bear.policy":
+                    raise ValueError("PARENT_V3_TRANSPORT_REPAIR_SOURCE_INVALID")
+                repaired = deepcopy(state)
+                repaired["responses"] = {**state["responses"], "bear.policy": original}
+                self._drafts(spec, repaired, now)
+                state, binding = self._save(spec, repaired, binding, now,
+                    status="QUEUED", error_code=None,
+                    transport_repair=dict(version="sealed-financing-commentary-v1",
+                                          original_response=original, action="no_order"))
+                return self._view(spec, state, binding, now)
             if (state["status"] in {"SUCCEEDED", "CANCELLED"}
                     or (state.get("error_code") or "").startswith("BEAR_POLICY_PARENT_FINANCING_")):
                 return self._view(spec, state, binding, now)
@@ -2641,7 +2757,14 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                         state, binding = self._save(spec, state, binding, _now(), status="FAILED",
                             error_code=f"{scenario.upper()}_TERMINAL_PARENT_V3_FORECAST_DEBT_NEGATIVE")
                         return self._view(spec, state, binding, _now())
-                    wire_request = self._wire(spec, stage, request, root=self.root)
+                    try:
+                        wire_request = self._wire(spec, stage, request, root=self.root)
+                    except ValueError as error:
+                        if str(error) != "OWNER_DISTRIBUTION_RECEIPT_VERSION_INVALID":
+                            raise
+                        state, binding = self._save(spec, state, binding, _now(),
+                            status="FAILED", error_code="PARENT_HISTORICAL_DISTRIBUTION_VERSION_INVALID")
+                        return self._view(spec, state, binding, _now())
                     prompt_cap = len(_bytes(wire_request.__dict__)) + 4096
                     reserve = (Decimal(prompt_cap) * Decimal(str(cfg["input_cost_per_million"])) +
                         Decimal(request.max_completion_tokens) * Decimal(str(cfg["output_cost_per_million"]))) / Decimal(1000000)
