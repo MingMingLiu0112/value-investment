@@ -650,6 +650,34 @@ def test_companies_union_registration_not_shortlist_or_research_success(case):
     assert data.reads == data.calls == [] and snapshot(root) == before
 
 
+def test_active_v3_source_appears_as_unverified_task_entry(case, monkeypatch):
+    client, _, _, root = case
+    company_registries(root)
+    monkeypatch.setattr(
+        'value_investment_agent.presentation.web_api.live_operating_research_routes.resolve_research_task_root',
+        lambda project: root,
+    )
+    spec = root / 'runtime/v3-600809/spec.json'
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps(dict(symbol='600809', action='no_order', model_applicable=True)), encoding='utf-8')
+    digest = sha256(spec.read_bytes()).hexdigest()
+    registry = root / 'config/parent-cash-task-case-bindings-v1.json'
+    registry.write_text(json.dumps(dict(schema_version='parent-cash-task-case-bindings-v1',
+        active_spec_by_symbol={'600809': digest}, specs={digest: dict(symbol='600809',
+            spec_binding=dict(path='runtime/v3-600809/spec.json', sha256=digest))})), encoding='utf-8')
+    with no_io_effects():
+        body = routes._companies(root)
+    assert body['status'] == 'REGISTERED_ENTRIES'
+    row = next(row for row in body['items'] if row['symbol'] == '600809')
+    assert row['research_verified'] is False and row['formal_eligibility'] is False
+    spec.write_text('{}', encoding='utf-8')
+    with no_io_effects():
+        changed = routes._companies(root)
+    assert changed['status'] == 'PARTIAL'
+    assert all(row['symbol'] != '600809' for row in changed['items'])
+    assert any(source.get('reason') == 'COMPANY_TASK_SPEC_HASH_CHANGED' for source in changed['sources'])
+
+
 @pytest.mark.parametrize('damage', ['missing', 'corrupt', 'schema', 'action', 'symbol', 'duplicate'])
 def test_one_registry_failure_keeps_other_source_partial_with_reason(case, damage):
     client, _, _, root = case
@@ -690,6 +718,9 @@ def test_actual_registered_company_entry_list_not_tied_to_current_shortlist():
             ('config/current-operating-research-sources-v1.json', 'cases'),
             ('config/current-first-research-inputs-v1.json', 'cases')):
         expected.update(json.loads((root / name).read_bytes()).get(field, {}))
+    task_registry = root / 'config/parent-cash-task-case-bindings-v1.json'
+    if task_registry.exists():
+        expected.update(json.loads(task_registry.read_bytes()).get('active_spec_by_symbol', {}))
     with no_io_effects():
         body = routes._companies(root)
     assert body['status'] == 'REGISTERED_ENTRIES', body
