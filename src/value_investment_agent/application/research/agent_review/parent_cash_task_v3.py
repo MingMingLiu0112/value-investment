@@ -47,7 +47,7 @@ BASE_INVESTMENT_RECEIPTS_V1 = "PARENT_YTD_ACTUAL_ONLY_V1"
 BASE_CAPITAL_EVIDENCE_V1 = "PARENT_CAPITAL_EVIDENCE_REVIEW_V1"
 STATES = {"QUEUED", "RUNNING", "FAILED", "SUCCEEDED", "CANCELLED"}
 # Hash of normalized service bytes with this one revision literal zeroed.
-REVIEWED_CAPITAL_SERVICE = "604260e32c16c0caef6adc23d71bf3f3e51c6e45dc6f012af02b08376f79ce4f"
+REVIEWED_CAPITAL_SERVICE = "1941d49b09741beb759f84301fc4c8efdcf1b496968ecf5b89c1931928b029ab"
 
 
 _PRE_UNNUMBERED_HASHES = {
@@ -580,6 +580,33 @@ def _flat_terminal_review_request(wire, *, distribution_reference, scalar_cohort
             "identify the unresolved economic input."))
 
 
+def _scenario_terminal_distribution_reference(wire, *, root, binding, created_at):
+    """Expose a paid historical dividend to new non-Base terminal research only."""
+    from ..parent_owner_distribution_successor_v2 import replay_parent_owner_distribution_successor
+
+    reference = replay_parent_owner_distribution_successor(
+        root=root, receipt_binding=binding, now=datetime.fromisoformat(created_at))
+    context = json.loads(wire.user)
+    report = reference["distribution"]
+    if (reference["symbol"] != context["source_context"]["symbol"]
+            or Decimal(report["total_cny"]) <= 0):
+        raise ValueError("PARENT_V3_TERMINAL_HISTORICAL_DISTRIBUTION_INVALID")
+    context["historical_distribution_reference"] = {
+        "classification": "IMPLEMENTED_YEAR_PAYMENT_REFERENCE_NOT_FORECAST",
+        "paid_date": report["paid_date"], "cash_cny": report["total_cny"],
+        "source_binding": binding,
+    }
+    return replace(wire, user=json.dumps(context, ensure_ascii=False, sort_keys=True,
+                                         separators=(",", ":")),
+        transport_output_contract=wire.transport_output_contract +
+        " Historical_distribution_reference is a source-bound past cash payment, not a "
+        "future approval, payout floor, or forecast. A missing future approval alone "
+        "does not establish perpetual zero distribution. Forecast payout only if "
+        "parent distributable profit and cash after recurring reinvestment, interest, "
+        "debt service and reserves support it; otherwise explain the unresolved "
+        "economic constraint and retain zero or rejection. Never tune payout to pass validation.")
+
+
 def _unpack_flat_terminal_review_response(response, *, verified_cash_lines=None):
     if response.tool_calls:
         raise ValueError("PARENT_V3_TERMINAL_DRIVER_TOOL_CALL_FORBIDDEN")
@@ -815,6 +842,7 @@ class ParentCashTaskServiceV3(ResearchTaskService):
         reviewed = current.get(__name__) == _hash(raw) and _hash(normalized) == REVIEWED_CAPITAL_SERVICE
         # Preserve exact request reconstruction for the previous service revision.
         previous_service = {
+            "a3a521cd32189774adfb2d21961b366cda717ec40fb5e332c30a89082010c2d9",
             "08fdf5df1a98d5dfbdb599defa26fd79b448d8355ad4354e2bdca8d435ac4b0b",
             "3ea85bf7c28272095df7bc84cd328376eea28c626736f8f12bddb6299b3cbbf4",
             "f6711213d85922901c2b1a35d06de52447c4588fceeeee6c1deaa4054c7da594",
@@ -1193,6 +1221,13 @@ class ParentCashTaskServiceV3(ResearchTaskService):
                 "paid_date": report["paid_date"], "cash_cny": report["total_cny"],
                 "source_binding": binding,
             }, scalar_cohort=mode in {"RESEARCH_PAYOUT_V3", "RESEARCH_PAYOUT_V4"})
+        if (stage == "terminal" and spec.get("scenario_terminal_distribution_wire") is True
+                and json.loads(request.user)["scenario"] in {"bear", "bull"}):
+            binding = spec.get("implemented_distribution_receipt_binding")
+            if binding is None:
+                raise ValueError("PARENT_V3_TERMINAL_HISTORICAL_DISTRIBUTION_REQUIRED")
+            return _scenario_terminal_distribution_reference(
+                wire, root=root, binding=binding, created_at=spec["created_at"])
         if (stage == "terminal" and spec.get("terminal_cash_review") == "RESEARCH_PAYOUT_V1"
                 and json.loads(request.user)["scenario"] == "base"):
             return replace(wire, transport_output_contract=wire.transport_output_contract +
@@ -2372,6 +2407,7 @@ class ParentCashTaskServiceV3(ResearchTaskService):
             _, paid_distribution = preflight_parent_cash_task(self, spec_binding)
             if paid_distribution is not None:
                 spec["implemented_distribution_receipt_binding"] = paid_distribution
+                spec["scenario_terminal_distribution_wire"] = True
                 if seed is None:
                     spec["mandatory_cash_classification"] = "DISJOINT_V1"
         if seed is None:

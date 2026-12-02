@@ -596,6 +596,54 @@ def test_terminal_cost_method_income_requires_parent_note_and_cny_columns(unit, 
         assert (row["current"], row["comparative"], row["physical_page"]) == ("8.00", "7.00", 3)
 
 
+def test_new_nonbase_terminal_gets_historical_paid_reference_without_changing_old_wire(monkeypatch):
+    from value_investment_agent.infrastructure.agent_runtime.provider import LLMRequest
+    from value_investment_agent.application.research import parent_owner_distribution_successor_v2
+
+    binding = {"path": "runtime/paid.json", "sha256": "a" * 64}
+    request = LLMRequest(role="terminal", system="research", output_schema={},
+        user=json.dumps({"scenario": "bear", "source_context": {"symbol": "600887"}}),
+        transport_output_contract="Existing terminal contract.")
+    monkeypatch.setattr(target.ParentCashTaskServiceV3, "_base_wire",
+        staticmethod(lambda _spec, _stage, wire, *, root=None: wire))
+    monkeypatch.setattr(parent_owner_distribution_successor_v2,
+        "replay_parent_owner_distribution_successor",
+        lambda **_kw: {"symbol": "600887", "distribution": {
+            "total_cny": "100", "paid_date": "2026-06-05"}})
+    old = target.ParentCashTaskServiceV3._legacy_wire({}, "terminal", request)
+    assert old == request
+    spec = {"scenario_terminal_distribution_wire": True,
+        "implemented_distribution_receipt_binding": binding,
+        "created_at": NOW.isoformat()}
+    new = target.ParentCashTaskServiceV3._legacy_wire(spec, "terminal", request)
+    assert json.loads(new.user)["historical_distribution_reference"] == {
+        "classification": "IMPLEMENTED_YEAR_PAYMENT_REFERENCE_NOT_FORECAST",
+        "paid_date": "2026-06-05", "cash_cny": "100", "source_binding": binding}
+    assert "does not establish perpetual zero" in new.transport_output_contract
+    assert new.output_schema == request.output_schema
+    assert new.system == request.system
+    with pytest.raises(ValueError, match="HISTORICAL_DISTRIBUTION_REQUIRED"):
+        target.ParentCashTaskServiceV3._legacy_wire(
+            {"scenario_terminal_distribution_wire": True}, "terminal", request)
+
+
+def test_nonbase_terminal_reference_rejects_wrong_issuer(monkeypatch):
+    from value_investment_agent.infrastructure.agent_runtime.provider import LLMRequest
+    from value_investment_agent.application.research import parent_owner_distribution_successor_v2
+
+    request = LLMRequest(role="terminal", system="research", output_schema={},
+        user=json.dumps({"scenario": "bull", "source_context": {"symbol": "600887"}}),
+        transport_output_contract="Existing terminal contract.")
+    monkeypatch.setattr(parent_owner_distribution_successor_v2,
+        "replay_parent_owner_distribution_successor",
+        lambda **_kw: {"symbol": "600519", "distribution": {
+            "total_cny": "100", "paid_date": "2026-06-05"}})
+    with pytest.raises(ValueError, match="HISTORICAL_DISTRIBUTION_INVALID"):
+        target._scenario_terminal_distribution_reference(
+            request, root=Path.cwd(), binding={"path": "fixture", "sha256": "a" * 64},
+            created_at=NOW.isoformat())
+
+
 def test_terminal_driver_wire_derives_cfo_without_accepting_a_model_total():
     from value_investment_agent.infrastructure.agent_runtime.provider import LLMRequest
 
