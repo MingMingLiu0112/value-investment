@@ -108,6 +108,10 @@ def test_terminal_json_wire_is_versioned_and_limits_evidence_ids(monkeypatch):
     assert original.transport_output_contract == "original"
     assert "cash, profit" in revised.transport_output_contract
     assert "do not concatenate two arrays" in revised.transport_output_contract
+    clarified = target.ParentCashTaskServiceV3._legacy_wire(
+        {"terminal_json_wire": "STRICT_JSON_V2"}, "terminal", request)
+    assert "Do not infer permanent zero payout solely" in clarified.transport_output_contract
+    assert "let the strict model reject" in clarified.transport_output_contract
 
 
 @pytest.mark.parametrize(("amounts", "error"), [
