@@ -14,7 +14,8 @@ from .parent_cash_task_distribution_receipt_v1 import build as build_distributio
 from .parent_cash_corrected_receipt_v1 import build as build_corrected_receipt
 from .parent_note_grid_task_receipt_v1 import build as build_note_grid_receipt
 from .parent_note_grid_task_receipt_v2 import build as build_note_grid_receipt_v2
-from .parent_note_grid_task_receipt_v3 import build as build_note_grid_receipt_v3, replay as replay_task_receipt
+from .parent_note_grid_task_receipt_v4 import build as build_note_grid_receipt_v4, replay as replay_task_receipt
+from .parent_note_grid_task_receipt_v3 import build as build_note_grid_receipt_v3
 from .parent_note_grid_terminal_service_v2 import WIRE as NOTE_GRID_TERMINAL_V2
 from .parent_note_grid_task_service_v1 import MARKER as NOTE_GRID_MARKER
 from .parent_cash_corrected_continuation_v1 import MARKER as CORRECTED_POLICY
@@ -256,10 +257,14 @@ def _seal_completed_task(service, task_id):
                 elif wire == NOTE_GRID_TERMINAL_V2:
                     builder = build_note_grid_receipt_v2
                 else:
-                    from .parent_note_grid_terminal_service_v3 import WIRE
-                    if wire != WIRE:
+                    from .parent_note_grid_terminal_service_v3 import WIRE as V3_WIRE
+                    from .parent_note_grid_terminal_service_v4 import WIRE as V4_WIRE
+                    if wire == V3_WIRE:
+                        builder = build_note_grid_receipt_v3
+                    elif wire == V4_WIRE:
+                        builder = build_note_grid_receipt_v4
+                    else:
                         raise ValueError("NOTE_GRID_TERMINAL_WIRE_UNKNOWN")
-                    builder = build_note_grid_receipt_v3
             elif CORRECTED_POLICY in spec:
                 if binding is None or spec.get("implemented_distribution_receipt_binding") != binding:
                     raise ValueError("PARENT_CORRECTED_DISTRIBUTION_BINDING_CHANGED")

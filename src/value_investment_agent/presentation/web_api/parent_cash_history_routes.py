@@ -26,7 +26,8 @@ from ...application.research.agent_review.parent_cash_task_v2 import ParentCashT
 from ...application.research import parent_cash_corrected_continuation_v1 as continued
 from ...application.research import parent_note_grid_terminal_service_v2 as terminal_v2
 
-from ...application.research.parent_note_grid_terminal_service_v3 import ParentCashService as ParentCashTaskServiceV3
+from ...application.research import parent_note_grid_terminal_service_v3 as terminal_v3
+from ...application.research.parent_note_grid_terminal_service_v4 import ParentCashService as ParentCashTaskServiceV3
 
 
 def _numbered_task_with_observed_investing_cash(service, task_id):
@@ -378,7 +379,9 @@ def register_parent_cash_history_routes(api: FastAPI, *, project, sessions, port
                     raise ValueError("PARENT_V3_INVALID_CONTINUATION_TASK")
                 if body.get("retry_sealed_terminal") is True:
                     prior, _, _ = numbered_service._load(predecessor)
-                    if prior.get("terminal_response_wire") == terminal_v2.WIRE:
+                    if prior.get("terminal_response_wire") == terminal_v3.WIRE:
+                        task = numbered_service.continue_bear_terminal_v4(predecessor, binding)
+                    elif prior.get("terminal_response_wire") == terminal_v2.WIRE:
                         task = numbered_service.continue_bear_terminal_v3(predecessor, binding)
                     else:
                         task = numbered_service.continue_bear_terminal_v2(predecessor, binding)
@@ -1136,7 +1139,8 @@ def register_parent_cash_history_routes(api: FastAPI, *, project, sessions, port
                         "terminal_cohort_continuation": cohort_continuation,
                         "terminal_cash_review": spec.get("terminal_cash_review"),
                         "bear_terminal_v3_retry": (not archived and spec.get("mode") == "LIVE_PARENT_CASH_V3"
-                            and spec.get("terminal_response_wire") == terminal_v2.WIRE
+                            and spec.get("terminal_response_wire") in (terminal_v2.WIRE, terminal_v3.WIRE)
+                            and numbered._implementation_matches(spec)
                             and state["status"] == "FAILED" and state.get("error_code") == terminal_v2.ERROR
                             and Decimal(state["reserved_cost"]) == 0 and spec.get("seed") is not None
                             and set(state["responses"]) == terminal_v2.frozen.PREFIX

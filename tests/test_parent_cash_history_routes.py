@@ -971,6 +971,10 @@ def test_bear_terminal_retry_requires_explicit_true(tmp_path, monkeypatch):
             calls.append("v3")
             return self.continue_bear_terminal_v2(predecessor, binding)
 
+        def continue_bear_terminal_v4(self, predecessor, binding):
+            calls.append("v4")
+            return self.continue_bear_terminal_v2(predecessor, binding)
+
         def continue_bear_terminal_v2(self, predecessor, binding):
             calls.append((predecessor, binding))
             return {"task_id": task_id, "status": "QUEUED", "action": "no_order"}
@@ -995,3 +999,7 @@ def test_bear_terminal_retry_requires_explicit_true(tmp_path, monkeypatch):
     wire = routes.terminal_v2.WIRE
     assert client.post(path, json=dict(body, retry_sealed_terminal=True)).status_code == 202
     assert calls == ["v3", (body["continue_from_task_id"], active), task_id]
+    calls.clear()
+    wire = routes.terminal_v3.WIRE
+    assert client.post(path, json=dict(body, retry_sealed_terminal=True)).status_code == 202
+    assert calls == ["v4", (body["continue_from_task_id"], active), task_id]
