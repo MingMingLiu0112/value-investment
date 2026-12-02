@@ -45,7 +45,10 @@ const entityPath = (e: Entity) =>
   `entities/${encodeURIComponent(e.entity_type)}/${encodeURIComponent(e.entity_id)}`;
 export const valuationObservation = {
   board: (years: number, signal?: AbortSignal, snapshot?: string) =>
-    request<IndustryBoard>(`board?window_years=${years}${snapshot ? `&snapshot_id=${encodeURIComponent(snapshot)}` : ""}`, signal),
+    request<IndustryBoard>(
+      `board?window_years=${years}${snapshot ? `&snapshot_id=${encodeURIComponent(snapshot)}` : ""}`,
+      signal,
+    ),
   preferences: (signal?: AbortSignal) =>
     request<BoardPreferences>("preferences", signal),
   favorite: (entity_id: string, starred: boolean) =>

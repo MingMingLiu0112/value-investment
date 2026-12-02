@@ -77,10 +77,12 @@ export function CompanyPeComparison({ symbol }: { symbol: string }) {
           <p>
             PE点位 {stock.latest_point_date ?? "日期未核验"} · 市值{" "}
             {amount(stock.current_basis?.market_cap)} ÷ 归母TTM{" "}
-            {amount(stock.current_basis?.earnings_ttm)}。这是历史区间观察所用的市值和利润口径。
+            {amount(stock.current_basis?.earnings_ttm)}
+            。这是历史区间观察所用的市值和利润口径。
           </p>
           <p>
-            盈利报告期 {String(stock.current_basis?.earnings_report_period ?? "未核验")}
+            盈利报告期{" "}
+            {String(stock.current_basis?.earnings_report_period ?? "未核验")}
             ；股本 {decimal(stock.current_basis?.total_shares, 0)} 股。
             与下方F1估值日、F2报价日分别核对；不直接拿本PE点位推算当前折价。
           </p>
