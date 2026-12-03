@@ -168,7 +168,8 @@ def _observed_financing_comparison(*, root, result, source, period_end, now):
         if Decimal(policy[key]) < Decimal(actual)
     ]
     return {"status": "CONFLICT" if conflicts else "GROSS_YTD_FLOOR_NOT_CONTRADICTED",
-            "reported_ytd": financing, "conflicts": conflicts}
+            "reported_ytd": financing, "conflicts": conflicts,
+            "modeled_full_year": modeled}
 
 
 def _consumed_financial_update_closure(*, result: Mapping[str, Any],

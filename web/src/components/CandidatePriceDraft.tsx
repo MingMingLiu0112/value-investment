@@ -293,7 +293,33 @@ export function ParentFinancingSchedule({ value }: { value: unknown }) {
           ))}
         </ul>
       )}
-      <p>后续实际收付、剩余债务和续借条件待核验。</p>
+      {object(value.policy_coverage) &&
+        value.policy_coverage.status === "ASSUMPTIONS_REQUIRE_EVIDENCE" &&
+        value.policy_coverage.actual_cash_verified === false &&
+        Array.isArray(value.policy_coverage.scenarios) && (
+          <ul aria-label="融资假设覆盖差额">
+            {value.policy_coverage.scenarios
+              .filter(
+                (row: unknown) =>
+                  object(row) &&
+                  ["bear", "base", "bull"].includes(String(row.scenario)) &&
+                  amountText(row.additional_funding_assumption_cny) &&
+                  amountText(row.contractual_principal_shortfall_cny),
+              )
+              .map((row: Record<string, unknown>) => (
+                <li key={String(row.scenario)}>
+                  {String(row.scenario)}：超出已披露发行金额的融资假设{" "}
+                  {formatMoney(String(row.additional_funding_assumption_cny))}{" "}
+                  元； 本年已知到期本金相对剩余偿债预算的缺口{" "}
+                  {formatMoney(String(row.contractual_principal_shortfall_cny))}{" "}
+                  元。
+                </li>
+              ))}
+          </ul>
+        )}
+      <p>
+        发行金额不是实际到账；差额为零也不证明完整融资或偿债已核验。后续实际收付、剩余债务和续借条件待核验。
+      </p>
     </section>
   );
 }

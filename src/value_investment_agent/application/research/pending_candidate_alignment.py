@@ -2645,6 +2645,13 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
                                 issuance_events=financial_closure.get("subsequent_financing_issuance", []),
                             )
                         )
+                        from .financing_policy_coverage import compare_financing_policy_coverage
+                        checks[4]["details"]["parent_financing_schedule"]["policy_coverage"] = (
+                            compare_financing_policy_coverage(
+                                schedule=checks[4]["details"]["parent_financing_schedule"],
+                                modeled=consumed.get("financing_comparison", {}).get("modeled_full_year"),
+                            )
+                        )
                     except (KeyError, ValueError, TypeError, ArithmeticError) as error:
                         checks[4]["details"]["parent_financing_schedule_error"] = str(error)
             all_reasons = list(dict.fromkeys(

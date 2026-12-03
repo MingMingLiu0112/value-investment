@@ -1294,10 +1294,24 @@ it("distinguishes reported parent financing and scheduled maturities", () => {
     },
     later_issuance_proceeds_at_issue_price_cny: "98",
     scheduled_face_principal_by_maturity_cny: { "2026-12-29": "100" },
+    policy_coverage: {
+      status: "ASSUMPTIONS_REQUIRE_EVIDENCE",
+      actual_cash_verified: false,
+      scenarios: [
+        {
+          scenario: "base",
+          additional_funding_assumption_cny: "10.4",
+          contractual_principal_shortfall_cny: "5",
+        },
+      ],
+    },
   };
   const html = renderToStaticMarkup(<ParentFinancingSchedule value={value} />);
   expect(html).toContain("2026-09-30");
   expect(html).toContain("2026-12-29 合同到期本金");
+  expect(html).toContain("超出已披露发行金额的融资假设");
+  expect(html).toContain("10.4");
+  expect(html).toContain("差额为零也不证明完整融资");
   expect(html).toContain("后续实际收付、剩余债务和续借条件待核验");
   expect(
     renderToStaticMarkup(
