@@ -888,7 +888,7 @@ function ClosingCapital({ value }: { value: unknown }) {
   );
 }
 
-function NativeSourceConsumption({
+export function NativeSourceConsumption({
   id,
   value,
 }: {
@@ -938,6 +938,8 @@ function NativeSourceConsumption({
           {reports.map((report, index) => {
             const terms = object(report.terms) ? report.terms : {};
             const verified = report.status === "NATIVE_REPORT_FIELDS_VERIFIED";
+            const checkpoint =
+              report.status === "NATIVE_CAPITAL_CHECKPOINT_VERIFIED";
             const url = text(report.source_url, "");
             let safe = false;
             try {
@@ -946,15 +948,60 @@ function NativeSourceConsumption({
             return (
               <li key={index}>
                 <p>
-                  H1 报告期末：{text(terms.period_end)}；披露日期：
+                  事实截至：{text(terms.period_end)}；披露日期：
                   {text(report.published_date)}；原件取得时间：
                   {text(report.source_available_at)}。
                 </p>
                 <p>
                   字段状态：
-                  {verified ? "中报原件字段已核验" : "尚未确认字段核验通过"}。
+                  {verified
+                    ? "中报原件字段已核验"
+                    : checkpoint
+                      ? "原件股本检查点已核验"
+                      : "尚未确认字段核验通过"}
+                  。
                 </p>
-                {verified ? (
+                {checkpoint ? (
+                  <dl>
+                    <dt>原件确认范围</dt>
+                    <dd>
+                      {terms.kind === "H1_REPORT_UNCHANGED"
+                        ? "报告期内股份总数及股本结构未变"
+                        : terms.kind === "INTERIM_PROPOSAL_DATED_SHARES"
+                          ? "分配预案列示截至日的股数，尚非实施结果"
+                          : "报告披露口径"}
+                    </dd>
+                    <dt>普通股检查点</dt>
+                    <dd>
+                      {nativeAmount(terms.ordinary_shares, "股")}
+                      {terms.inherited_opening_class_scope === true
+                        ? "；由已消费期初股数与报告期未变声明推导"
+                        : "；未建立普通股口径桥"}
+                    </dd>
+                    {terms.issued_shares != null && (
+                      <>
+                        <dt>原件列示总股本</dt>
+                        <dd>
+                          {nativeAmount(terms.issued_shares, "股")}
+                          ；不自动等同当前普通股
+                        </dd>
+                      </>
+                    )}
+                    {terms.proposal_only === true && (
+                      <>
+                        <dt>分配预案</dt>
+                        <dd>
+                          每股 {text(terms.proposed_cash_per_share_cny)}{" "}
+                          元；未作为已实施或已付款计入
+                        </dd>
+                      </>
+                    )}
+                    <dt>后续连续性</dt>
+                    <dd>
+                      仅覆盖原件所列日期，不证明比较日股本或期间行动完整。
+                    </dd>
+                  </dl>
+                ) : verified ? (
                   id === "capital_structure" ? (
                     <dl>
                       <dt>H1 期末普通股股数</dt>
@@ -1005,7 +1052,7 @@ function NativeSourceConsumption({
                 {safe && (
                   <p>
                     <a href={url} target="_blank" rel="noopener noreferrer">
-                      查看中报原件
+                      查看对应原件
                     </a>
                   </p>
                 )}

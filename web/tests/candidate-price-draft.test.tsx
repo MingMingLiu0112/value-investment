@@ -7,6 +7,7 @@ import {
   CandidatePriceDraft,
   FinancialFinancingConflicts,
   ParentFinancingSchedule,
+  NativeSourceConsumption,
   candidatePriceMatches,
   candidateResearchComparisonMatches,
 } from "../src/components/CandidatePriceDraft";
@@ -1366,4 +1367,47 @@ it("shows verified publication coverage without conflating it with capital conti
   expect(html).toContain("实际付款待核：cash-payment-1");
   expect(html).toContain("估值入账待核：cash-model-2");
   expect(html).toContain("已核对分派安排，实际支付待核");
+});
+
+it("renders verified historical capital checkpoints without promoting current shares or proposals", () => {
+  const html = renderToStaticMarkup(
+    <NativeSourceConsumption
+      id="capital_structure"
+      value={{
+        status: "NATIVE_FIELDS_VERIFIED_CHAIN_INCOMPLETE",
+        reports: [
+          {
+            status: "NATIVE_CAPITAL_CHECKPOINT_VERIFIED",
+            terms: {
+              kind: "H1_REPORT_UNCHANGED",
+              period_end: "2026-06-30",
+              ordinary_shares: "123456",
+              inherited_opening_class_scope: true,
+            },
+          },
+          {
+            status: "NATIVE_CAPITAL_CHECKPOINT_VERIFIED",
+            published_date: "2026-10-30",
+            terms: {
+              kind: "INTERIM_PROPOSAL_DATED_SHARES",
+              period_end: "2026-10-22",
+              issued_shares: "123456",
+              proposal_only: true,
+              proposed_cash_per_share_cny: "0.42",
+            },
+          },
+          { status: "UNVERIFIED", terms: { ordinary_shares: "999999" } },
+        ],
+      }}
+    />,
+  );
+  expect(html).toContain("原件股本检查点已核验");
+  expect(html).toContain("123456");
+  expect(html).toContain("由已消费期初股数与报告期未变声明推导");
+  expect(html).toContain("未作为已实施或已付款计入");
+  expect(html).toContain("不证明比较日股本");
+  expect(html).toContain("分配预案列示截至日的股数");
+  expect(html).toContain("2026-10-22");
+  expect(html).toContain("2026-10-30");
+  expect(html).not.toContain("999999");
 });
