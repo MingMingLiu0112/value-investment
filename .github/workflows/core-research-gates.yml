@@ -645,6 +645,7 @@ jobs:
           tests/test_parent_remaining_year_review.py
           tests/test_parent_remaining_year_cash.py
           tests/test_parent_remaining_year_successor.py
+          tests/test_remaining_year_financing_revision.py
           tests/test_parent_remaining_year_alignment.py
           tests/test_parent_owner_distribution_alignment_v2.py
           tests/test_parent_owner_distribution_materiality_v1.py
