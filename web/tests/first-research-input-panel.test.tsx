@@ -1,6 +1,6 @@
 import React from "react";
 import { readFileSync } from "node:fs";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   FirstResearchInputResponse,
   FirstResearchScenarioKey,
@@ -768,6 +768,191 @@ it("shows exact refusal reasons without inventing missing valuations, prices or 
   expect(html).not.toContain("NaN");
 });
 
+function alignedDraftFixture(): FirstResearchInputResponse {
+  const data = directFixture();
+  data.main_range_adopted = false;
+  data.main_valuation_range = null;
+  data.financial_basis = "2026-06-30";
+  data.receipt_schema_version =
+    "parent-owner-distribution-successor-receipt-v2";
+  data.receipt_binding = {
+    path: "runtime/TEST_ONLY-owner.json",
+    sha256: "a".repeat(64),
+  };
+  data.input_descriptor_sha256 = "b".repeat(64);
+  data.condition_price = {
+    ...data.direct_owner_cash!.conditional_price!,
+    status: "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT",
+    scope: "CURRENT_ALIGNMENT_RESEARCH_DRAFT_NOT_FORMAL_ACTION",
+    approved: false,
+    registered: false,
+    candidate_binding: data.receipt_binding,
+    input_descriptor_sha256: data.input_descriptor_sha256,
+    policy_binding: {
+      path: "runtime/TEST_ONLY-policy.json",
+      sha256: "c".repeat(64),
+    },
+    quote_date: "2026-11-30",
+  };
+  data.direct_owner_cash!.conditional_price = structuredClone(
+    data.condition_price,
+  );
+  data.direct_cash_alignment = {
+    schema_version: "parent-owner-distribution-alignment-v2",
+    research_artifact_kind: "PARENT_OWNER_DISTRIBUTION_SUCCESSOR_RECEIPT",
+    status: "ALIGNED_FOR_RESEARCH_COMPARISON",
+    action: "no_order",
+    formal_eligibility: false,
+    currentpricecomparison: true,
+    valuation_date: data.financial_basis,
+    quote_date: "2026-11-30",
+    evaluated_at: "2026-11-30T08:00:00+00:00",
+    candidate_binding: data.receipt_binding,
+    receipt_binding: data.receipt_binding,
+    input_descriptor_sha256: data.input_descriptor_sha256,
+    price_bridge: { bridge_status: "READY" },
+    reason_codes: [],
+    evidence_bindings: [],
+    checks: [
+      "quote",
+      "capital_structure",
+      "distributions",
+      "material_events",
+      "financial_updates",
+    ].map((id) => ({ id, status: "PASS", reason_codes: [] })),
+  } as FirstResearchInputResponse["direct_cash_alignment"];
+  return data;
+}
+
+it("consumes the API's non-null aligned draft without granting approval or hiding research", () => {
+  const data = alignedDraftFixture();
+  const before = JSON.stringify(data);
+  const html = renderToStaticMarkup(
+    <FirstResearchInputView data={data} symbol={data.symbol} />,
+  );
+  expect(html).not.toContain("停止展示");
+  expect(html).toContain("建仓条件价：7.13");
+  expect(html).toContain("当前研究比较口径已核验，仍未批准");
+  expect(html).toContain("22.22");
+  expect(html).toContain("action=no_order");
+  expect(data.personal_quantity).toBeNull();
+  expect(JSON.stringify(data)).toBe(before);
+});
+
+it.each([
+  [
+    "different receipt",
+    (d: any) => {
+      d.condition_price.candidate_binding = {
+        ...d.receipt_binding,
+        sha256: "d".repeat(64),
+      };
+    },
+  ],
+  [
+    "different input",
+    (d: any) => {
+      d.direct_cash_alignment.input_descriptor_sha256 = "d".repeat(64);
+    },
+  ],
+  [
+    "different quote day",
+    (d: any) => {
+      d.direct_cash_alignment.quote_date = "2026-11-27";
+    },
+  ],
+  [
+    "different valuation day",
+    (d: any) => {
+      d.direct_cash_alignment.valuation_date = "2020-01-01";
+    },
+  ],
+  [
+    "blocked check",
+    (d: any) => {
+      d.direct_cash_alignment.checks[2].status = "BLOCKED";
+    },
+  ],
+  [
+    "missing check",
+    (d: any) => {
+      d.direct_cash_alignment.checks.pop();
+    },
+  ],
+  [
+    "missing bridge",
+    (d: any) => {
+      delete d.direct_cash_alignment.price_bridge;
+    },
+  ],
+  [
+    "missing policy",
+    (d: any) => {
+      delete d.condition_price.policy_binding;
+    },
+  ],
+  [
+    "conflicting prices",
+    (d: any) => {
+      d.direct_owner_cash.conditional_price.draft_prices.entry = "99";
+    },
+  ],
+  [
+    "approved",
+    (d: any) => {
+      d.condition_price.approved = true;
+    },
+  ],
+  [
+    "legacy schema",
+    (d: any) => {
+      delete d.receipt_schema_version;
+    },
+  ],
+  [
+    "unbound nested draft",
+    (d: any) => {
+      d.condition_price = null;
+    },
+  ],
+])("rejects an aligned draft with %s", (_name, mutate) => {
+  const data = alignedDraftFixture();
+  (mutate as (data: FirstResearchInputResponse) => void)(data);
+  const html = renderToStaticMarkup(
+    <FirstResearchInputView data={data} symbol={data.symbol} />,
+  );
+  expect(html).toContain("停止展示");
+  expect(html).not.toContain("建仓条件价：7.13");
+});
+
+it.each([undefined, "2026-02-30", "2026-11-29", "not-a-day"])(
+  "rejects missing, invalid or expired aligned policy date %s",
+  (expiry) => {
+    const data = alignedDraftFixture();
+    data.condition_price!.expires_at = expiry;
+    data.direct_owner_cash!.conditional_price!.expires_at = expiry;
+    const html = renderToStaticMarkup(
+      <FirstResearchInputView data={data} symbol={data.symbol} />,
+    );
+    expect(html).toContain("停止展示");
+  },
+);
+
+it("expires at the Shanghai calendar boundary and rejects malformed checks without throwing", () => {
+  const data = alignedDraftFixture();
+  vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-01T15:59:59.999Z"));
+  const render = () =>
+    renderToStaticMarkup(
+      <FirstResearchInputView data={data} symbol={data.symbol} />,
+    );
+  expect(render()).not.toContain("停止展示");
+  vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-01T16:00:00Z"));
+  expect(render()).toContain("停止展示");
+  vi.mocked(Date.now).mockReturnValue(Date.parse("2026-11-30T08:00:00Z"));
+  (data.direct_cash_alignment!.checks as unknown[])[2] = null;
+  expect(render()).toContain("停止展示");
+});
+
 it.each([{ action: "order" }, { currentpricecomparison: true }])(
   "rejects direct price authority violations %s",
   (patch) => {
@@ -834,8 +1019,10 @@ it.each(["legacy", "direct"])(
   },
 );
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T08:00:00Z"));
   state.value = { loading: false, error: undefined, retry: vi.fn() };
 });
+afterEach(() => vi.restoreAllMocks());
 
 it.each(["600519", "600887"])(
   "leaves unregistered existing company %s completely invisible",
@@ -847,6 +1034,33 @@ it.each(["600519", "600887"])(
     ).toBe("");
   },
 );
+
+it("offers an explicit read-only refresh after a successful research read", () => {
+  state.value.data = example();
+  let tree: React.ReactNode;
+  function Probe() {
+    tree = FirstResearchInputPanel({ symbol: "000568" });
+    return tree;
+  }
+  const html = renderToStaticMarkup(<Probe />);
+  const nodes = (node: any): any[] =>
+    Array.isArray(node)
+      ? node.flatMap(nodes)
+      : React.isValidElement(node)
+        ? [node, ...nodes((node as any).props.children)]
+        : [];
+  const refresh = nodes(tree).find(
+    (node) => node.props.children === "重新核验研究与当前价格",
+  );
+  expect(refresh).toBeDefined();
+  refresh.props.onClick();
+  expect(state.value.retry).toHaveBeenCalledTimes(1);
+  expect(html).toContain("不启动模型或产生研究费用");
+  state.value.loading = true;
+  expect(
+    renderToStaticMarkup(<FirstResearchInputPanel symbol="000568" />),
+  ).not.toContain("22.22");
+});
 
 it("shows three conditional operating scenarios and annual profit/distribution without adopting a main range", () => {
   const data = example();

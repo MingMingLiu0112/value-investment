@@ -696,7 +696,7 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
           <Alert
             type="info"
             message={`模块交付状态为人工复核记录（${deliveryReviewMeta.reviewedAt}）`}
-            description="点击模块查看验收范围及来源。下方运行面板读取实际任务回执；当前缺少回执的模块，以面板给出的状态为准。"
+            description={`${deliveryReviewMeta.kind}。点击模块查看验收范围及来源；下方运行面板读取实际任务回执。`}
           />
           <DeliveryOverview stages={flow.stages} onSelect={selectStage} />
         </>

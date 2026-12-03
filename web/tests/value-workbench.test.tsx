@@ -119,7 +119,7 @@ it("shows all ten real sections with independent missing/private states and no f
   );
   for (const id of ids) expect(html).toContain("value-" + id);
   for (const text of [
-    "当前价格不可比",
+    "各研究版本留存的价格状态",
     "个人数量为空",
     "不下单",
     "未批准主区间",
@@ -128,6 +128,7 @@ it("shows all ten real sections with independent missing/private states and no f
   ])
     expect(html).toContain(text);
   expect(html).not.toContain("<pre");
+  expect(html).not.toContain("当前价格不可比：");
 });
 it("suppresses a damaged section but preserves other independent explanations", () => {
   const value = result([

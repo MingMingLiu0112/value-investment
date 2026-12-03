@@ -466,6 +466,8 @@ export type DirectOwnerCash = {
     candidate_binding?: { path: string; sha256: string };
     input_descriptor_sha256?: string;
     quote_date?: string;
+    scope?: string;
+    policy_binding?: { path: string; sha256: string };
     approved?: false;
     registered?: false;
     action: "no_order";

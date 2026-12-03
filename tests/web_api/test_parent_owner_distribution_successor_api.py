@@ -1,9 +1,17 @@
 """TEST_ONLY v2 successor projection and routing; no F2 or approval."""
 
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+
+import pytest
+
+from test_direct_owner_cash_price_draft_v1 import inputs as price_inputs, valuation
+from value_investment_agent.research_artifact_codecs import ValuationResultCodec
+from value_investment_agent.application.research.pending_candidate_alignment import CHECK_IDS, CONFIG_DIRECTORY
+from value_investment_agent.presentation.web_api import first_research_input_routes
 
 from value_investment_agent.application.product import first_research_input_view_v1 as view
 from value_investment_agent.application.product import parent_owner_distribution_successor_view_v2 as successor_view
@@ -123,4 +131,97 @@ def test_v2_successor_identity_fails_closed(tmp_path, monkeypatch):
     assert rejected["status"] == "UNASSESSABLE"
     assert rejected["reason"] == "OWNER_DISTRIBUTION_PUBLIC_IDENTITY_OR_ADOPTION_INVALID"
     assert rejected["formal_eligibility"] is False
+    assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize("wrong_policy_candidate", [False, True], ids=["real-price", "wrong-policy-binding"])
+def test_v2_api_real_bound_policy_calculation(
+    tmp_path, monkeypatch, price_inputs, wrong_policy_candidate,
+):
+    """TEST_ONLY API contract: source/F2 validation stubbed, price calculation real.
+
+    This does not establish real F2 evidence or economic acceptance.
+    """
+    receipt, result = case(tmp_path)
+    calculations = result["valuation"]["assumptions"]["scenario_calculations"]
+    result["valuation"] = ValuationResultCodec().to_payload(replace(
+        valuation(), symbol="600887", assumptions={"scenario_calculations": calculations},
+    ))
+    result["research_case"]["research_version"] = price_inputs["plan"]["research_version"]
+    descriptor = result["input_descriptor_sha256"]
+    policy = bound(tmp_path, "runtime/TEST_ONLY-price-policy.json", dict(
+        schema_version="owner-distribution-price-policy-input-v1", action="no_order",
+        candidate_binding=({**receipt, "sha256": "f" * 64}
+                           if wrong_policy_candidate else receipt),
+        input_descriptor_sha256=descriptor,
+        rule_config=deepcopy(price_inputs["rule_config"]),
+    ))
+    config = bound(tmp_path, f"{CONFIG_DIRECTORY}/{receipt['sha256']}.json",
+                   dict(price_policy_binding=policy))
+    calls = []
+
+    def cold_replay(**kwargs):
+        calls.append(kwargs)
+        return deepcopy(result)
+
+    def verified_alignment(**kwargs):
+        assert kwargs["receipt_binding"] == receipt
+        assert kwargs["now"] == NOW
+        # Exercise request-local cold replay sharing, while stubbing original F2 validation.
+        assert alignment.replay_parent_owner_distribution_successor(**kwargs) == result
+        return dict(
+            schema_version="parent-owner-distribution-alignment-v2",
+            research_artifact_kind="PARENT_OWNER_DISTRIBUTION_SUCCESSOR_RECEIPT",
+            status="ALIGNED_FOR_RESEARCH_COMPARISON", action="no_order",
+            formal_eligibility=False, currentpricecomparison=True,
+            receipt_binding=receipt, candidate_binding=receipt,
+            input_descriptor_sha256=descriptor, evaluated_at=NOW.isoformat(),
+            valuation_date=result["valuation"]["valuation_date"], quote_date="2026-11-18",
+            checks=[dict(id=key, status="PASS") for key in CHECK_IDS],
+            price_bridge={"bridge_status": "READY"}, evidence_bindings=[receipt, config],
+            reason_codes=[],
+        )
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz is not None else NOW.replace(tzinfo=None)
+
+    monkeypatch.setattr(first_research_input_routes, "datetime", FixedDatetime)
+    monkeypatch.setattr(read_scope, "_cold_replay", cold_replay)
+    monkeypatch.setattr(alignment, "read_parent_owner_distribution_alignment", verified_alignment)
+    client, _ = client_for(tmp_path, tmp_path / "TEST_ONLY-private.jsonl", monkeypatch)
+    before = files(tmp_path)
+    response = client.get("/api/v1/first-research-inputs/600887")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["status"] == "SOURCE_BOUND_FIRST_INPUT_COMPILED"
+    assert body["receipt_binding"] == receipt
+    assert body["action"] == "no_order" and body["formal_eligibility"] is False
+    assert body["main_range_adopted"] is False and body["main_valuation_range"] is None
+    assert body["current_price"] is None and body["personal_quantity"] is None
+    assert body["condition_price"] == body["direct_owner_cash"]["conditional_price"]
+    if wrong_policy_candidate:
+        assert body["condition_price"] is None
+        assert body["condition_price_status"] == "BLOCKED"
+        assert body["condition_price_blockers"] == [
+            "PRICE_POLICY_REPLAY_REJECTED:EXACT_PRICE_POLICY_IDENTITY_MISMATCH",
+        ]
+    else:
+        price = body["condition_price"]
+        assert price["status"] == body["condition_price_status"] == "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT"
+        assert price["scope"] == "CURRENT_ALIGNMENT_RESEARCH_DRAFT_NOT_FORMAL_ACTION"
+        assert price["draft_prices"] == dict(entry="8.30", add=None, reduce=None, exit=None)
+        assert price["candidate_binding"] == receipt
+        assert price["policy_binding"] == policy
+        assert price["input_descriptor_sha256"] == descriptor
+        assert price["quote_date"] == body["direct_cash_alignment"]["quote_date"]
+        assert price["expires_at"] == "2026-11-30"
+        assert price["approved"] is False and price["registered"] is False
+        assert price["currentpricecomparison"] is False and price["action"] == "no_order"
+        assert price["draft"]["registered"] is False
+    assert len(calls) == 1 and calls[0]["receipt_binding"] == receipt
+    assert client.get("/api/v1/first-research-inputs/600887").json() == body
+    assert len(calls) == 2
     assert files(tmp_path) == before

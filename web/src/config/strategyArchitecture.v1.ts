@@ -54,9 +54,9 @@ export interface DeliveryReview {
   runHref: string;
 }
 export const deliveryReviewMeta = {
-  reviewedAt: "2026-11-26",
-  baseline: "9a895dd9",
-  kind: "人工交付复核，不是实时运行状态",
+  reviewedAt: "2026-12-03",
+  baseline: "86958af4",
+  kind: "本轮仅更新F2/G1消费与验收；其他模块保留各自历史证据，不是实时运行状态",
 } as const;
 export interface Stage {
   deliveryReview?: DeliveryReview;
@@ -1222,8 +1222,8 @@ export const catalog: Record<
           why: "历史估值不能直接当作今天的买入依据。",
           how: "核对股本、期间分配、事件、模型有效性和合格报价。",
           scope: "已列明的真实能力；尚不标模块整体完成。",
-          done: "已支持以实施公告逐笔匹配候选分配，并用登记日和除息日两条未复权收盘重放单次全股本现金分红。公司页可查每股权益、理论除息参考价、实际收盘与原始依据；回购、注销与计划购股分别核对。",
-          gap: "既有样本已核验收盘报价并复算六月分配。比较日股本、全期间分配、融资现金影响与重大事件复核仍有缺口。山西汾酒该次无 F1 估值可供比较，F2 未通过。",
+          done: "已支持以实施公告逐笔匹配候选分配，并用登记日和除息日两条未复权收盘重放单次全股本现金分红。未批准条件价的API与页面消费已接通，核对回执、政策、日期及五项对齐检查；错版本或过期不展示。",
+          gap: "条件价消费正例为合同测试，尚非真实经济验收。真实候选仍需比较日股本、全期间分配、融资现金重验与同候选材料性复核；不得因报价更新宣布F2完成。",
           acceptance: "完整对齐正例能产未批准条件价；不齐时准确拒绝。",
           evidence: ["docs/current/value-mainline-p0-20261101/d2-f-audit.md"],
           runHref: "/strategy/value",
@@ -1245,7 +1245,7 @@ export const catalog: Record<
           "已有对齐规则保留；直接现金条件结果经显式价格政策形成历史端点草案，按上海日期到期；不读取现价调参",
         milestone: "部分接通；不代表正式研究准入或实盘资格。",
         existingEvidence:
-          "600519已有2026-06-30基准未批准参考线（非当前买价）；600887当前候选的报价、Q3财务重算和已实施分配模型内含已核验；总F2仍阻断",
+          "保留2026-06-30基准的历史未批准参考线（非当前买价）。12/03已取得双源合格收盘并绑定现有候选；完整公告窗口留存至12/02，当前金融及事件条件仍须重验。历史条件计算不代表当前价格资格。",
         evidenceSource:
           "d01923cd；docs/current/web-first-full-product-execution-ledger.md；.tmp/value-followup-acceptance/real-business-receipt.json（本机留存，不公开私人文件）",
         evidence:
@@ -1257,7 +1257,7 @@ export const catalog: Record<
         progress: {
           consumer: "共享估值→既有value_price_policy→历史未批准草案→公司详情",
           realData:
-            "600887当前报价、Q3财务更新及已实施分配模型内含通过；其余F2门禁仍准确阻断",
+            "已核验12/03报价；分配、融资现金及跨日行动仍有阻断，最新状态由公司页实际核验返回",
           economic: "条件研究／未批准",
           deployment:
             "2026-11-18当前继任候选及F2五维结果已在8001真实API消费；当前买卖资格未放行",
@@ -1335,8 +1335,8 @@ export const catalog: Record<
           why: "用户不应依靠源码或终端理解结果。",
           how: "现有工作台调用真实API，展示研究、证据及任务回执。",
           scope: "已列明的真实能力；尚不标模块整体完成。",
-          done: "真实页面已执行重算、扫描、取消重试与来源下载；伊利页面可启动真实 V3，刷新可找回同一任务。",
-          gap: "11模块独立操作及完整用户交互矩阵尚未全部验收。",
+          done: "真实页面已有重算、扫描、取消重试与来源下载。公司页新增免费重新核验研究/价格入口，不启动模型；已修复合法未批准条件价被一律隐藏的问题。价格区区分历史留存与本次核验，拒绝错回执、过期及权限越界。",
+          gap: "本轮消费修复完成定向测试；真实研究到当前条件价格的正向链仍未全部验收。不能把页面有内容、历史回放或正确拒绝当作全链成功。",
           acceptance: "真实浏览器逐项完成操作、回执、异常和刷新恢复验收。",
           evidence: [
             "docs/current/value-mainline-p0-20261101/g1-web-audit.md",

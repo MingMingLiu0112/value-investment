@@ -308,8 +308,8 @@ function Content({
     return (
       <>
         <Alert
-          type="warning"
-          message="当前价格不可比：尚未取得经济采用与当前资本、分配、事件、财务及合格报价的同版本对齐。条件研究值不是当前买价。"
+          type="info"
+          message="以下是各研究版本留存的价格状态。展开“核验已登记研究的当前价格”读取最新核验结果；旧状态不覆盖本次核验，也不代表交易批准。"
         />
         {Object.entries(native).map(([name, value]) => {
           const row = obj(value),
@@ -324,7 +324,7 @@ function Content({
                 {row.financial_basis || row.valuation_date || "未提供"}
                 ；最新实际期间：{row.latest_actual_period || "未提供"}；主区间：
                 {row.main_range_adopted === true ? "须另核批准" : "未采用"}
-                ；当前可比：
+                ；留存的比较状态：
                 {row.current_comparable === true ? "须另核资格" : "未证明"}。
               </p>
               <ul>

@@ -625,22 +625,105 @@ function RemainingYearReview({ data }: { data: FirstResearchInputResponse }) {
   );
 }
 
+function alignedPriceMatches(data: FirstResearchInputResponse): boolean {
+  const price = data.condition_price;
+  const nested = data.direct_owner_cash?.conditional_price;
+  const alignment = data.direct_cash_alignment;
+  const sameBinding = (left: unknown, right: unknown) => {
+    const a = record(left),
+      b = record(right);
+    return (
+      typeof a.path === "string" &&
+      a.path.length > 0 &&
+      typeof a.sha256 === "string" &&
+      /^[a-f0-9]{64}$/.test(a.sha256) &&
+      a.path === b.path &&
+      a.sha256 === b.sha256
+    );
+  };
+  if (!price || !nested || !alignment) return false;
+  const expiry = price.expires_at;
+  if (typeof expiry !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(expiry))
+    return false;
+  const expiryDay = Date.parse(`${expiry}T00:00:00Z`);
+  const evaluated = Date.parse(alignment.evaluated_at ?? "");
+  if (
+    !Number.isFinite(expiryDay) ||
+    new Date(expiryDay).toISOString().slice(0, 10) !== expiry ||
+    !Number.isFinite(evaluated) ||
+    evaluated > Date.now() ||
+    Date.now() > Date.parse(`${expiry}T23:59:59.999+08:00`)
+  )
+    return false;
+  const alignmentChecks = alignment.checks;
+  const checks = [
+    "quote",
+    "capital_structure",
+    "distributions",
+    "material_events",
+    "financial_updates",
+  ];
+  return (
+    data.receipt_schema_version ===
+      "parent-owner-distribution-successor-receipt-v2" &&
+    data.main_range_adopted === false &&
+    data.main_valuation_range === null &&
+    price.status === "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT" &&
+    price.scope === "CURRENT_ALIGNMENT_RESEARCH_DRAFT_NOT_FORMAL_ACTION" &&
+    price.action === "no_order" &&
+    price.approved === false &&
+    price.registered === false &&
+    price.currentpricecomparison === false &&
+    alignment.schema_version === "parent-owner-distribution-alignment-v2" &&
+    alignment.research_artifact_kind ===
+      "PARENT_OWNER_DISTRIBUTION_SUCCESSOR_RECEIPT" &&
+    alignment.status === "ALIGNED_FOR_RESEARCH_COMPARISON" &&
+    alignment.action === "no_order" &&
+    alignment.formal_eligibility === false &&
+    alignment.currentpricecomparison === true &&
+    record(record(alignment).price_bridge).bridge_status === "READY" &&
+    typeof data.financial_basis === "string" &&
+    alignment.valuation_date === data.financial_basis &&
+    typeof price.quote_date === "string" &&
+    price.quote_date === alignment.quote_date &&
+    !!data.input_descriptor_sha256 &&
+    price.input_descriptor_sha256 === data.input_descriptor_sha256 &&
+    alignment.input_descriptor_sha256 === data.input_descriptor_sha256 &&
+    sameBinding(price.candidate_binding, data.receipt_binding) &&
+    sameBinding(alignment.candidate_binding, data.receipt_binding) &&
+    sameBinding(alignment.receipt_binding, data.receipt_binding) &&
+    sameBinding(price.policy_binding, nested.policy_binding) &&
+    sameBinding(price.candidate_binding, nested.candidate_binding) &&
+    [
+      "status",
+      "scope",
+      "action",
+      "approved",
+      "registered",
+      "currentpricecomparison",
+      "input_descriptor_sha256",
+      "quote_date",
+      "expires_at",
+    ].every((key) => record(price)[key] === record(nested)[key]) &&
+    ["entry", "add", "reduce", "exit"].every(
+      (key) =>
+        record(price.draft_prices)[key] === record(nested.draft_prices)[key],
+    ) &&
+    Array.isArray(alignmentChecks) &&
+    alignmentChecks.length === checks.length &&
+    checks.every(
+      (id, index) =>
+        record(alignmentChecks[index]).id === id &&
+        record(alignmentChecks[index]).status === "PASS",
+    )
+  );
+}
+
 function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
   const cash = data.direct_owner_cash!;
   const price = cash.conditional_price;
   const alignedDraft = price?.status === "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT";
-  const alignment = data.direct_cash_alignment;
-  const draftMismatch =
-    alignedDraft &&
-    (price.approved !== false ||
-      price.registered !== false ||
-      alignment?.currentpricecomparison !== true ||
-      alignment.quote_date !== price.quote_date ||
-      !data.receipt_binding?.sha256 ||
-      price.candidate_binding?.sha256 !== data.receipt_binding.sha256 ||
-      price.candidate_binding?.path !== data.receipt_binding.path ||
-      !data.input_descriptor_sha256 ||
-      price.input_descriptor_sha256 !== data.input_descriptor_sha256);
+  const draftMismatch = alignedDraft && !alignedPriceMatches(data);
 
   if (
     cash.remaining_year_review?.schema_version ===
@@ -935,7 +1018,7 @@ export function FirstResearchInputView({
         data.main_range_adopted !== false ||
         data.main_valuation_range !== null)) ||
     data.current_price !== null ||
-    data.condition_price !== null ||
+    (data.condition_price !== null && !alignedPriceMatches(data)) ||
     data.personal_quantity !== null
   )
     return (
@@ -967,6 +1050,7 @@ export function FirstResearchInputView({
         <DirectOwnerCashView data={data} />
         <CandidateAlignmentPanel
           alignment={data.direct_cash_alignment}
+          researchComparison={alignedPriceMatches(data)}
           matches={
             ((data.direct_cash_alignment?.schema_version ===
               "direct-owner-cash-alignment-v1" &&
@@ -1498,5 +1582,14 @@ export function FirstResearchInputPanel({
         message="研究登记已变化，请重新读取公开研究后再核验价格。"
       />
     );
-  return <FirstResearchInputView data={result.data} symbol={symbol} />;
+  if (result.data.status === "NOT_STARTED") return null;
+  return (
+    <>
+      <p>
+        <Button onClick={result.retry}>重新核验研究与当前价格</Button>
+        <small> 仅读取已登记结果与封存证据，不启动模型或产生研究费用。</small>
+      </p>
+      <FirstResearchInputView data={result.data} symbol={symbol} />
+    </>
+  );
 }
