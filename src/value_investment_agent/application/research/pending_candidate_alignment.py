@@ -1842,7 +1842,8 @@ def _reported_unlock_completions(pages, period_end):
                            normalized_notice_title=match[4], physical_page=physical_page)
 
 
-def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=None):
+def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=None,
+                      v3_financing_redemptions=False):
     """Read official originals into research facts, never grant materiality."""
     from ...infrastructure.filings.pdf_text import extract_pages
     from ...infrastructure.filings.official_pdf import validate_pdf_original
@@ -1851,6 +1852,11 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
     )
     from ...quote_sessions import CHINA
     allow_quarterly_report = parser is None
+    if parser is None and v3_financing_redemptions:
+        from functools import partial
+
+        # Select existing native payment layouts, never a share-effect approval.
+        parser = partial(parse_operating_event_terms, grouped_redemptions=True)
     parser = parser or parse_operating_event_terms
     rows = []
     seen = {}
@@ -2088,7 +2094,9 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                     unresolved.append(dict(binding=binding, reason=str(error)))
             rows.append(dict(announcement_id=identity, title=event["title"],
                 published_at=event["published_at"], source_url=event["source_url"],
-                status="SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW" if facts else "UNSUPPORTED_OR_UNRESOLVED",
+                status=("PARTIALLY_VERIFIED_SOURCE_TERMS" if v3_financing_redemptions and facts and unresolved
+                        else "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW" if facts
+                        else "UNSUPPORTED_OR_UNRESOLVED"),
                 facts=facts, unresolved=unresolved,
                 candidate_binding=deepcopy(analysis["review_binding"]["candidate_binding"]),
                 input_descriptor_sha256=analysis["input_descriptor_sha256"],
@@ -2162,18 +2170,32 @@ def _financial_update_closure_status(analysis, financial_events, *, operating_ev
         for issue in fact["terms"]["financing_issues"]
         if _day(issue["interest_start"]) > cutoff
     ]
-    later_redemptions = [
-        {"announcement_id": event["announcement_id"], "source_binding": fact["binding"],
-         "effective_date": fact["terms"]["effective_date"],
-         "redemptions": deepcopy(fact["terms"]["financing_redemptions"])}
+    later_redemptions = []
+    for event in operating_events:
+        if event.get("status") != "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW":
+            continue
+        for fact in event["facts"]:
+            terms = fact["terms"]
+            if terms.get("event_type") != "REPORTED_ISSUER_FINANCING_REDEMPTION":
+                continue
+            subsequent = [row for row in terms["financing_redemptions"]
+                if _day(row.get("paid_date", terms["effective_date"])) > cutoff]
+            if subsequent:
+                later_redemptions.append({
+                    "announcement_id": event["announcement_id"], "source_binding": fact["binding"],
+                    "effective_date": max(_day(row.get("paid_date", terms["effective_date"]))
+                                          for row in subsequent).isoformat(),
+                    "redemptions": deepcopy(subsequent),
+                })
+    partial_sources = [
+        {"announcement_id": event["announcement_id"],
+         "verified_source_bindings": [deepcopy(fact["binding"]) for fact in event["facts"]],
+         "unresolved": deepcopy(event["unresolved"])}
         for event in operating_events
-        if event.get("status") == "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW"
-        for fact in event["facts"]
-        if fact["terms"].get("event_type") == "REPORTED_ISSUER_FINANCING_REDEMPTION"
-        and _day(fact["terms"]["effective_date"]) > cutoff
+        if event.get("status") == "PARTIALLY_VERIFIED_SOURCE_TERMS"
     ]
     if (unmatched_observed or unmatched_closure or conflicts or financing_unverified
-            or later_financing or later_redemptions):
+            or later_financing or later_redemptions or partial_sources):
         reasons = []
         if unmatched_observed or unmatched_closure:
             reasons.append("FINANCIAL_UPDATE_REQUIRES_RECOMPUTATION")
@@ -2185,6 +2207,8 @@ def _financial_update_closure_status(analysis, financial_events, *, operating_ev
             reasons.append("ISSUER_FINANCING_AFTER_RECOMPUTED_PERIOD_REQUIRES_CASH_RECONCILIATION")
         if later_redemptions:
             reasons.append("ISSUER_REDEMPTION_AFTER_RECOMPUTED_PERIOD_REQUIRES_CASH_RECONCILIATION")
+        if partial_sources:
+            reasons.append("OPERATING_EVENT_PARTIAL_SOURCE_VERIFICATION_REQUIRED")
         return {
             "status": "BLOCKED",
             "reason_codes": reasons,
@@ -2194,6 +2218,7 @@ def _financial_update_closure_status(analysis, financial_events, *, operating_ev
             "unmatched_closure": unmatched_closure,
             "subsequent_financing_issuance": later_financing,
             "subsequent_financing_redemption": later_redemptions,
+            **({"partial_operating_event_sources": partial_sources} if partial_sources else {}),
         }
     return {
         "status": "PASS", "reason_codes": [],
@@ -2893,7 +2918,12 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
             checks[3]["status"] = "BLOCKED"
         # Official event terms are a separate research result. A parser success
         # neither changes frozen assumptions nor signs the materiality review.
-        operating_events = _operating_events(analysis, windows, now, read, page_cache=event_pages)
+        v3_financing_redemptions = (
+            (reconciliation or {}).get("cash_only_v3_proof", {}).get("schema_version")
+            == "cash-only-cross-date-entitlement-v3"
+        )
+        operating_events = _operating_events(analysis, windows, now, read, page_cache=event_pages,
+            v3_financing_redemptions=v3_financing_redemptions)
         checks[3]["details"]["operating_event_research"] = operating_events
         financial_events = []
         for event in operating_events:
@@ -3026,7 +3056,8 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
         if opening_actions != _operating_events(analysis, opening_windows, now, read,
                 parser=parse_opening_action_terms, page_cache=event_pages):
             raise ValueError("OPENING_ACTION_TERMS_CHANGED_DURING_READ")
-        if operating_events != _operating_events(analysis, windows, now, read, page_cache=event_pages):
+        if operating_events != _operating_events(analysis, windows, now, read, page_cache=event_pages,
+                v3_financing_redemptions=v3_financing_redemptions):
             raise ValueError("OPERATING_EVENT_TERMS_CHANGED_DURING_READ")
         if scans:
             again, _ = _event_windows(root, analysis, config["event_observation_bindings"], now, read)

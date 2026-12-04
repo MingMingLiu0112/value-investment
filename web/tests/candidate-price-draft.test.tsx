@@ -1445,3 +1445,36 @@ it.each(["ENTITLEMENT_BASIS_VERIFIED", "BLOCKED"])(
     );
   },
 );
+
+// TEST_ONLY: mixed-source evidence must not look like a fully verified notice.
+it("keeps partial event originals out of complete cash evidence and shows the failing source", () => {
+  const review = alignmentFixture();
+  const check = review.conditional_price!.alignment!.checks!.find(
+    (item) => item.id === "material_events",
+  )!;
+  check.details = {
+    operating_event_research: [
+      {
+        title: "TEST_ONLY 多原件兑付公告",
+        status: "PARTIALLY_VERIFIED_SOURCE_TERMS",
+        facts: [{ terms: { summary: "不得当完整核验结果展示" } }],
+        unresolved: [
+          {
+            reason: "OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
+            binding: {
+              path: "runtime/test-only/bad.pdf",
+              sha256: "a".repeat(64),
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const html = renderToStaticMarkup(<CandidatePriceDraft review={review} />);
+  expect(html).toContain("本公告尚不能作为完整事实进入现金核验");
+  expect(html).toContain("未完成的原件核验");
+  expect(html).toContain("OPERATING_EVENT_DOCUMENT_DATE_MISMATCH");
+  expect(html).toContain("runtime/test-only/bad.pdf");
+  expect(html).not.toContain("原件事实：不得当完整核验结果展示");
+  expect(html).not.toContain("当前研究比较口径已核验，仍未批准");
+});

@@ -55,7 +55,7 @@ export interface DeliveryReview {
 }
 export const deliveryReviewMeta = {
   reviewedAt: "2026-12-04",
-  baseline: "ab8e3ce8",
+  baseline: "0e4764df",
   kind: "本轮仅更新F2/G1消费与验收；其他模块保留各自历史证据，不是实时运行状态",
 } as const;
 export interface Stage {
@@ -1187,7 +1187,7 @@ export const catalog: Record<
           ],
           outputDetails: [
             "同候选五维状态、已消费来源/未复核原因、日期参考线或明确拒绝；action=no_order。",
-            "现行回执已接通期初股本、半年未变检查点和0.90元分配模型核验；0.42元仅为预案。官方公告完整窗口已覆盖至12/03，共124份原件；来源覆盖不代替股本行动核对或人工材料性复核。",
+            "现行回执已接通期初股本、半年未变检查点和0.90元分配模型核验；0.42元仅为预案。官方公告完整窗口已覆盖至12/03，共124份原件；V3已接通多笔债务兑付，按每笔付款日区分已计期间与后续偿付，部分原件失败仍阻断。来源覆盖不代替股本行动核对或人工材料性复核。",
           ],
           acceptanceChecks: [
             "检查项：未知不映射无影响，原件声明不代独立重大性审核，旧报价不冒当前价。",

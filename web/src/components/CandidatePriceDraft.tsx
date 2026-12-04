@@ -1602,7 +1602,22 @@ function OperatingEventResearch({
                 );
               })
             ) : (
-              <p>尚未匹配可核验的正文语义消费者，不能仅凭标题认定无影响。</p>
+              <p>
+                {facts.length
+                  ? "部分原件已解析，其余来源未核验；本公告尚不能作为完整事实进入现金核验。"
+                  : "尚未匹配可核验的正文语义消费者，不能仅凭标题认定无影响。"}
+              </p>
+            )}
+            {Array.isArray(row.unresolved) && row.unresolved.length > 0 && (
+              <details>
+                <summary>未完成的原件核验</summary>
+                {row.unresolved.filter(object).map((item, i) => (
+                  <div key={i}>
+                    <Reasons value={[item.reason]} />
+                    <AlignmentEvidence value={[item.binding]} />
+                  </div>
+                ))}
+              </details>
             )}
             <p>候选输入未自动改写；材料性未获批准。action=no_order。</p>
           </article>
