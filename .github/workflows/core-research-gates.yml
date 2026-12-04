@@ -675,6 +675,10 @@ jobs:
           tests/test_pending_candidate_price_proposal.py
           tests/test_pending_candidate_alignment.py
           tests/test_pending_candidate_financing_v3.py
+          tests/test_interim_distribution_followup.py
+          tests/test_plan_market_purchase_v2.py
+          tests/test_native_continuity_conflicts.py
+          tests/test_operating_event_dates_v2.py
           tests/test_sse_capital_checkpoint_v1.py
           tests/test_parent_guarantee_event.py tests/test_quarter_operating_breakdown.py
           tests/test_materiality_v4_candidate.py

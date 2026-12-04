@@ -8,9 +8,93 @@ import {
   FinancialFinancingConflicts,
   ParentFinancingSchedule,
   NativeSourceConsumption,
+  EventConsumptionInventory,
+  InterimDistributionFollowup,
+  NativeContinuity,
   candidatePriceMatches,
   candidateResearchComparisonMatches,
 } from "../src/components/CandidatePriceDraft";
+
+it("shows bounded F2 source inventory, interim gap and native continuity", () => {
+  const source = { path: "TEST_ONLY/original.pdf", sha256: "a".repeat(64) };
+  const inventory = renderToStaticMarkup(
+    <EventConsumptionInventory
+      value={{
+        schema_version: "f2-event-consumption-inventory-v1",
+        action: "no_order",
+        materiality_approved: false,
+        current_comparison_granted: false,
+        total_announcements: 2,
+        parsed_announcements: 1,
+        code_gap_announcements: 1,
+        evidence_conflict_announcements: 0,
+        source_or_layout_review_announcements: 0,
+        rows: [
+          {
+            announcement_id: "1",
+            title: "预案",
+            all_originals_parsed: true,
+            gap_categories: [],
+            verified_source_bindings: [source],
+          },
+          {
+            announcement_id: "2",
+            title: "未解析",
+            all_originals_parsed: false,
+            gap_categories: ["CODE_GAP"],
+            verified_source_bindings: [],
+          },
+        ],
+      }}
+    />,
+  );
+  expect(inventory).toContain("CODE_GAP 1");
+  expect(inventory).toContain("人工重大性复核");
+  expect(inventory).toContain("原件已解析；整公告影响仍待复核");
+  const interim = renderToStaticMarkup(
+    <InterimDistributionFollowup
+      value={{
+        action: "no_order",
+        formal_eligibility: false,
+        actual_payment_verified: false,
+        status: "IMPLEMENTATION_MISSING",
+        proposal: {
+          announcement_id: "1225644527",
+          proposed_cash_per_share_cny: "0.42",
+          binding: source,
+        },
+        approval: { announcement_id: "1225681447", binding: source },
+      }}
+    />,
+  );
+  expect(interim).toContain("实施公告缺失");
+  expect(interim).toContain("未列预案编号或金额");
+  expect(interim).not.toContain("已实付");
+  const continuity = renderToStaticMarkup(
+    <NativeContinuity
+      value={{
+        status: "UNVERIFIED",
+        action: "no_order",
+        formal_eligibility: false,
+        verified_segments: [
+          {
+            period_start: "2025-01-01",
+            period_end: "2025-06-30",
+            ordinary_shares: "100",
+            evidence_binding: source,
+          },
+        ],
+        dated_checkpoints: [
+          { as_of: "2025-12-31", issued_shares: "100", source_binding: source },
+        ],
+        uncovered_intervals: [{ after: "2025-06-30", through: "2026-12-03" }],
+        conflicts: [],
+      }}
+    />,
+  );
+  expect(continuity).toContain("未覆盖：2025-06-30 至 2026-12-03");
+  expect(continuity).toContain("检查点相同不等于期间连续");
+});
 import type {
   CandidateNativeSourceConsumption,
   JointCapitalReview,

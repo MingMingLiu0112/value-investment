@@ -195,9 +195,22 @@ def test_real_document_date_mismatch_not_relaxed(real_case):
     window = dict(window, announcements=[row for row in scan["announcements"]
         if row["announcement_id"] in {"1224925375", "1224919681"}])
     a, _ = analysis()
-    rows = service._operating_events(a, [window], NOW, read, v3_financing_redemptions=True)
+    rows = service._operating_events(a, [window], NOW, read)
     assert len(rows) == 2
     assert all(not row["facts"] and row["unresolved"][0]["reason"] == "OPERATING_EVENT_DOCUMENT_DATE_MISMATCH" for row in rows)
+    bound = service._operating_events(a, [window], NOW, read, v3_financing_redemptions=True)
+    assert all(row["facts"] and not row["unresolved"] for row in bound)
+    for row in bound:
+        terms = row["facts"][0]["terms"]
+        assert terms["document_signed_date"] < terms["published_date"]
+        assert terms["contract_version"] == "operating-event-dates-v2"
+        assert not row["materiality_approved"] and row["action"] == "no_order"
+    # The original URL identity cannot be moved to a fabricated later date.
+    bad = deepcopy(window)
+    for row in bad["announcements"]:
+        row["published_at"] = "2026-01-10T00:00:00+08:00"
+    rejected = service._operating_events(a, [bad], NOW, read, v3_financing_redemptions=True)
+    assert all(not row["facts"] and row["unresolved"] for row in rejected)
 
 
 @pytest.mark.parametrize("days,expected", [
@@ -320,6 +333,49 @@ def test_real_complete_window_capital_classes_only_confirmed_purchase(real_case)
     result = service._v3_native_capital_event_classes(
         a, windows, NOW, read, {}, datetime(2026, 12, 3, tzinfo=timezone.utc).date(), set())
     assert [(row["announcement_id"], row["classification"]) for row in result["classified"]] == [
-        ("1225670362", "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE")]
-    assert len(result["unresolved"]) == 123
+        ("1225670362", "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE"),
+        ("1225578520", "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE")]
+    assert len(result["unresolved"]) == 122
     assert set(IDS).issubset({row["announcement_id"] for row in result["unresolved"]})
+
+
+@pytest.mark.parametrize("kind", ["matching", "conflict", "monetary", "later"])
+def test_continuity_points_never_fill_gaps_and_conflicts_invalidate_interval(monkeypatch, kind):
+    from datetime import date
+    a, _ = analysis()
+    ref = dict(path="TEST_ONLY/opening.pdf", sha256="a"*64)
+    a.update(consumed_operating_inputs=dict(ordinary_shares="100"),
+        source_bindings=[ref], source_catalog=[dict(id="cninfo:123",kind="official_issuer_filing",
+        issuer_identity=dict(security_code="600887"),location="https://static.cninfo.com.cn/finalpage/2026-03-01/123.PDF",
+        local_path=ref["path"],sha256=ref["sha256"])],
+        official_fact_anchors=[dict(field="ordinary_shares",period_end="2025-12-31",unit="shares",source_value="100",source_id="cninfo:123")])
+    base = dict(status="NATIVE_CAPITAL_CHECKPOINT_VERIFIED",binding=ref,
+        source_url="https://static.cninfo.com.cn/finalpage/2026-08-01/124.PDF",
+        published_date="2026-08-01",source_available_at="2026-08-01T00:00:00+00:00")
+    h1 = dict(base,terms=dict(kind="H1_REPORT_UNCHANGED",unchanged_report_period=True,
+        inherited_opening_class_scope=True,period_start="2026-01-01",period_end="2026-06-30",
+        symbol="600887",share_scope="TOTAL_ISSUED_SHARES",ordinary_shares="100",term_pages={"unchanged":[42]}))
+    point = dict(base, terms=dict(kind="INTERIM_PROPOSAL_DATED_SHARES",period_end="2026-05-01",
+        share_scope="TOTAL_ISSUED_SHARES",issued_shares="101" if kind=="conflict" else "100"))
+    if kind == "monetary": point['terms'].update(share_scope="PAID_IN_CAPITAL_AMOUNT_NOT_SHARE_COUNT",issued_shares=None,share_capital_cny="999")
+    if kind == "later": point['terms'].update(period_end="2026-10-22",issued_shares="101")
+    monkeypatch.setattr(service, '_native_basis_fields', lambda *a,**k: dict(reports=[h1,point],unresolved_sources=[]))
+    result = service._cash_only_native_continuity(a,date(2025,12,31),date(2026,12,3),NOW,{},lambda ref: None,{})
+    assert result['status'] == ('CONFLICT' if kind=='conflict' else 'UNVERIFIED')
+    assert result['uncovered_intervals'][0]['after'] == ('2025-12-31' if kind=='conflict' else '2026-06-30')
+    assert result['uncovered_intervals'][0]['through']=='2026-12-03'
+    assert not result['current_price_basis_compatible'] and not result['historical_availability_proven']
+    assert all(not point['interval_proof'] for point in result['dated_checkpoints'])
+
+
+def test_event_inventory_keeps_code_conflict_and_review_separate():
+    a,_=analysis(); rows=[]
+    for i,reason in enumerate(['OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED','OPERATING_EVENT_DOCUMENT_DATE_MISMATCH','PARENT_GUARANTEE_TERM_MISSING_OR_AMBIGUOUS']):
+        rows.append(dict(announcement_id=str(i),title='TEST_ONLY',published_at='2026-01-01T00:00:00+08:00',source_url='https://example.invalid',
+          candidate_binding=a['review_binding']['candidate_binding'],input_descriptor_sha256=a['input_descriptor_sha256'],status='UNSUPPORTED_OR_UNRESOLVED',facts=[],unresolved=[dict(reason=reason)]))
+    r=service._event_consumption_inventory(a,rows)
+    assert r['code_gap_announcements']==r['evidence_conflict_announcements']==r['source_or_layout_review_announcements']==1
+    assert r['parsed_announcements']==0 and not r['current_comparison_granted']
+    rows[0]['candidate_binding']={'path':'other','sha256':'f'*64}
+    with pytest.raises(ValueError,match='EXACT_CANDIDATE'):
+        service._event_consumption_inventory(a,rows)

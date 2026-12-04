@@ -381,6 +381,144 @@ function AlignmentEvidence({ value }: { value: unknown }) {
     <p>未提供证据绑定。</p>
   );
 }
+
+export function EventConsumptionInventory({ value }: { value: unknown }) {
+  if (
+    !object(value) ||
+    value.schema_version !== "f2-event-consumption-inventory-v1" ||
+    value.action !== "no_order" ||
+    value.materiality_approved !== false ||
+    value.current_comparison_granted !== false ||
+    !Array.isArray(value.rows)
+  )
+    return null;
+  const rows = value.rows.filter(object);
+  if (rows.length !== value.total_announcements) return null;
+  const counts = [
+    ["已解析原件公告", value.parsed_announcements],
+    ["CODE_GAP", value.code_gap_announcements],
+    ["EVIDENCE_CONFLICT", value.evidence_conflict_announcements],
+    [
+      "SOURCE_OR_LAYOUT_REVIEW_REQUIRED",
+      value.source_or_layout_review_announcements,
+    ],
+  ] as const;
+  if (counts.some(([, count]) => !Number.isInteger(count) || Number(count) < 0))
+    return null;
+  return (
+    <section aria-label="公告原件消费清单">
+      <p>
+        公告 {rows.length} 份；
+        {counts.map(([label, count]) => `${label} ${count}`).join("；")}。
+        已解析不代表整份公告股本影响已核清，也不代替人工重大性复核。
+      </p>
+      <details>
+        <summary>逐份公告分类与来源</summary>
+        <ul>
+          {rows.map((row, index) => (
+            <li key={`${text(row.announcement_id)}-${index}`}>
+              {text(row.announcement_id)} · {text(row.title)}：
+              {strings(row.gap_categories).length
+                ? strings(row.gap_categories).join("、")
+                : row.all_originals_parsed === true
+                  ? "原件已解析；整公告影响仍待复核"
+                  : "待复核"}
+              <AlignmentEvidence value={row.verified_source_bindings} />
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+export function InterimDistributionFollowup({ value }: { value: unknown }) {
+  if (
+    !object(value) ||
+    value.action !== "no_order" ||
+    value.formal_eligibility !== false ||
+    value.actual_payment_verified !== false ||
+    !object(value.proposal) ||
+    !object(value.approval)
+  )
+    return null;
+  return (
+    <section aria-label="中期分红预案后续">
+      <p>
+        中期分红预案 {text(value.proposal.announcement_id)}：拟每股派现
+        {text(value.proposal.proposed_cash_per_share_cny)} 元；股东会决议
+        {text(value.approval.announcement_id)}：通过同年度议案。
+        决议原件未列预案编号或金额，不能确认拟派金额已获精确批准。
+      </p>
+      <p>
+        {value.status === "IMPLEMENTATION_MISSING"
+          ? "实施公告缺失；尚无实施或实付证明。"
+          : "实施与方案精确关联仍待复核；尚无实付证明。"}
+        不据此确认股本或授予F2资格。
+      </p>
+      <AlignmentEvidence
+        value={[value.proposal.binding, value.approval.binding]}
+      />
+    </section>
+  );
+}
+
+export function NativeContinuity({ value }: { value: unknown }) {
+  if (
+    !object(value) ||
+    value.action !== "no_order" ||
+    value.formal_eligibility !== false
+  )
+    return null;
+  const segments = Array.isArray(value.verified_segments)
+    ? value.verified_segments.filter(object)
+    : [];
+  const checkpoints = Array.isArray(value.dated_checkpoints)
+    ? value.dated_checkpoints.filter(object)
+    : [];
+  const gaps = Array.isArray(value.uncovered_intervals)
+    ? value.uncovered_intervals.filter(object)
+    : [];
+  const conflicts = Array.isArray(value.conflicts)
+    ? value.conflicts.filter(object)
+    : [];
+  return (
+    <section aria-label="原生股本连续性">
+      <p>
+        原生股本连续性：{text(value.status)}；已核验区间 {segments.length}，
+        日期检查点 {checkpoints.length}，未覆盖区间 {gaps.length}，冲突{" "}
+        {conflicts.length}。 检查点相同不等于期间连续，也不确认期间分配完整。
+      </p>
+      {gaps.map((gap, index) => (
+        <p key={index}>
+          未覆盖：{text(gap.after)} 至 {text(gap.through)}。
+        </p>
+      ))}
+      {conflicts.map((conflict, index) => (
+        <p key={index}>证据冲突：{text(conflict.reason)}。</p>
+      ))}
+      <details>
+        <summary>已核验区间和日期检查点</summary>
+        <ul>
+          {segments.map((segment, index) => (
+            <li key={index}>
+              {text(segment.period_start)} 至 {text(segment.period_end)}：
+              {text(segment.ordinary_shares)} 股。
+              <AlignmentEvidence value={[segment.evidence_binding]} />
+            </li>
+          ))}
+          {checkpoints.map((checkpoint, index) => (
+            <li key={`checkpoint-${index}`}>
+              检查点 {text(checkpoint.as_of)}：{text(checkpoint.issued_shares)}{" "}
+              股。
+              <AlignmentEvidence value={[checkpoint.source_binding]} />
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
 export function candidateAlignmentMatches(review: Review): boolean {
   const alignment = review.conditional_price?.alignment;
   return (
@@ -620,7 +758,14 @@ export function CandidateAlignmentPanel({
                 </p>
               )}
             {check.id === "distributions" && object(check.details) && (
-              <OpeningActionChain value={check.details.opening_action_chain} />
+              <>
+                <OpeningActionChain
+                  value={check.details.opening_action_chain}
+                />
+                <InterimDistributionFollowup
+                  value={check.details.interim_distribution_followup}
+                />
+              </>
             )}
             {check.id === "capital_structure" && object(check.details) && (
               <OperatingEventResearch
@@ -639,6 +784,9 @@ export function CandidateAlignmentPanel({
                 />
                 <UnsignedMaterialitySummary
                   route={check.details.materiality_review_route}
+                />
+                <EventConsumptionInventory
+                  value={check.details.event_consumption_inventory}
                 />
               </>
             )}
@@ -1382,6 +1530,9 @@ function CheckReconciliation({
         ledger.cash_only_v3_proof.action === "no_order" && (
           <section aria-label="除息权益与实际到账分开核验">
             <h6>比价口径：除息权益</h6>
+            <NativeContinuity
+              value={ledger.cash_only_v3_proof.native_period_continuity}
+            />
             {object(
               ledger.cash_only_v3_proof.native_capital_event_classification,
             ) &&

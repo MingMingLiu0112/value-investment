@@ -821,12 +821,112 @@ def _cash_only_native_continuity(analysis, start, end, now, native_sources, read
             exact_opening_ordinary_share_scope_verified=scope_verified,
             physical_pages=deepcopy(terms["term_pages"]),
             covers_requested_interval=covers, historical_availability_proven=pit))
+    # Dated observations remain points, not interval proofs. A contradictory
+    # issued-share point within a native unchanged interval invalidates that
+    # interval; matching endpoints never fill an unobserved interval.
+    checkpoints, conflicts, pending = [], [], []
+    for report in native["reports"]:
+        terms = report["terms"]
+        report_fields = report["status"] == "NATIVE_REPORT_FIELDS_VERIFIED"
+        if not report_fields and report["status"] != "NATIVE_CAPITAL_CHECKPOINT_VERIFIED":
+            continue
+        # The existing interim parser verifies a shares-unit ordinary-share row,
+        # distinct from the RMB share-capital balance in a quarterly report.
+        observed_shares = terms.get("ordinary_shares") if report_fields else terms.get("issued_shares")
+        observed_scope = "TOTAL_ISSUED_SHARES" if report_fields else terms.get("share_scope")
+        point = dict(as_of=terms["period_end"], kind=terms.get("kind"),
+            source_binding=deepcopy(report["binding"]),
+            published_date=report["published_date"], source_url=report["source_url"],
+            source_available_at=report["source_available_at"],
+            scope=observed_scope, issued_shares=observed_shares,
+            share_capital_cny=terms.get("share_capital_cny"),
+            interval_proof=False)
+        checkpoints.append(point)
+        if report_fields and terms.get("cancelled_shares") is not None:
+            gross = Decimal(str(terms["cancelled_shares"]))
+            if not gross.is_finite() or gross < 0 or gross != gross.to_integral_value():
+                conflicts.append(dict(reason="NATIVE_REPORT_GROSS_SHARE_QUANTITY_INVALID",
+                                      source_binding=deepcopy(report["binding"])))
+            elif gross > 0 and _day(terms["period_end"]) > start:
+                # This exact parser proves a reduction in the Jan-Jun share
+                # movement table, not merely cumulative buybacks by an end date.
+                bounded = (terms.get("parser_version") == "interim-capital-distribution-fields-v2"
+                    and terms.get("cancellation_state") == "DISCLOSED_BUYBACK_COMPLETED_BY_REPORT_END"
+                    and bool((terms.get("term_pages") or {}).get("capital"))
+                    and bool((terms.get("term_pages") or {}).get("cancellation"))
+                    and terms["period_end"].endswith("-06-30"))
+                movement_start = date(_day(terms["period_end"]).year, 1, 1) if bounded else None
+                movement_end = _day(terms["period_end"])
+                matched = False
+                for proof in proofs:
+                    if (bounded and proof["exact_opening_ordinary_share_scope_verified"]
+                            and _day(proof["period_start"]) <= movement_start
+                            and movement_end <= min(_day(proof["period_end"]), end)):
+                        conflicts.append(dict(reason="NATIVE_UNCHANGED_INTERVAL_GROSS_CANCELLATION_CONFLICT",
+                            cancelled_shares=str(gross), period_start=movement_start.isoformat(),
+                            period_end=movement_end.isoformat(), effective_date=None,
+                            interval_binding=deepcopy(proof["evidence_binding"]),
+                            source_binding=deepcopy(report["binding"])))
+                        matched = True
+                if not matched and (not bounded or movement_start <= end):
+                    pending.append(dict(reason="NATIVE_GROSS_ACTION_INTERVAL_NOT_ESTABLISHED",
+                        cancelled_shares=str(gross), effective_date=None,
+                        period_start=movement_start.isoformat() if bounded else None,
+                        completed_by=terms["period_end"], source_binding=deepcopy(report["binding"])))
+        if observed_scope != "TOTAL_ISSUED_SHARES" or observed_shares is None:
+            continue
+        quantity = Decimal(str(observed_shares))
+        if not quantity.is_finite() or quantity <= 0 or quantity != quantity.to_integral_value():
+            conflicts.append(dict(reason="NATIVE_REPORT_SHARE_QUANTITY_INVALID",
+                                  source_binding=deepcopy(report["binding"])))
+            continue
+        day = _day(terms["period_end"])
+        for proof in proofs:
+            if (proof["exact_opening_ordinary_share_scope_verified"]
+                    and _day(proof["period_start"]) <= day <= _day(proof["period_end"])
+                    and day <= end and quantity != Decimal(proof["ordinary_shares"])):
+                conflicts.append(dict(reason="NATIVE_UNCHANGED_INTERVAL_CHECKPOINT_CONFLICT",
+                    as_of=day.isoformat(), expected_shares=proof["ordinary_shares"],
+                    observed_issued_shares=str(quantity), interval_binding=proof["evidence_binding"],
+                    checkpoint_binding=point["source_binding"]))
+    explicit_conflicts = {
+        "INTERIM_CAPITAL_ROLLFORWARD_CONFLICT", "INTERIM_CANCELLATION_DIFFERS_FROM_CAPITAL_TABLE",
+        "SSE_CHECKPOINT_REPORT_SHARE_CHANGE_OR_CONFLICT", "SSE_CHECKPOINT_TREASURY_EXCEEDS_TOTAL",
+        "SSE_CHECKPOINT_SHARE_QUANTITY_INVALID",
+    }
+    for source in native["unresolved_sources"]:
+        if source.get("reason") in explicit_conflicts:
+            # No effective date is inferred from a failed parse. The competing
+            # original prevents certification until its scope is reconciled.
+            conflicts.append(dict(reason="NATIVE_CAPITAL_PARSER_EXPLICIT_CONFLICT",
+                                  parser_reason=source["reason"], effective_date=None,
+                                  source_binding=deepcopy(source["binding"])))
+    blocked = bool(conflicts or pending)
+    if blocked:
+        for proof in proofs:
+            proof["covers_requested_interval"] = False
+            proof["historical_availability_proven"] = False
     covered = [proof for proof in proofs if proof["covers_requested_interval"]]
-    return dict(status="NATIVE_PERIOD_CONTINUITY_VERIFIED" if covered else "UNVERIFIED",
+    valid_segments = [dict(period_start=p["period_start"],
+        period_end=min(_day(p["period_end"]), end).isoformat(),
+        ordinary_shares=p["ordinary_shares"], evidence_binding=p["evidence_binding"])
+        for p in proofs if p["exact_opening_ordinary_share_scope_verified"]
+        and _day(p["period_start"]) <= end]
+    through = max([start, *[_day(p["period_end"]) for p in valid_segments]]) if not blocked else start
+    missing = ([] if through >= end else [dict(
+        after=through.isoformat(), through=end.isoformat(),
+        reason="NO_NATIVE_INTERVAL_OR_COMPLETE_EFFECTIVE_ACTION_CHAIN",
+        requirement="明确覆盖该区间的原件，或精确股本检查点与完整有效行动链；同端点数量不能代替。")])
+    return dict(status=("CONFLICT" if conflicts else
+        "NATIVE_PERIOD_CONTINUITY_VERIFIED" if covered else "UNVERIFIED"),
+        verified_segments=[] if blocked else valid_segments,
+        dated_checkpoints=checkpoints, uncovered_intervals=missing, conflicts=conflicts,
+        pending_action_evidence=pending,
+        continuity_method="EXPLICIT_NATIVE_UNCHANGED_INTERVAL_NOT_ENDPOINT_INTERPOLATION",
         scope="REPORT_PERIOD_ONLY_NOT_PENDING_ACTION_OR_DISTRIBUTION_COMPLETENESS",
         valuation_date=start.isoformat(), comparison_date=end.isoformat(), proofs=proofs,
         opening_evidence_bindings=opening_bindings, opening_reason_codes=opening_reasons,
-        historical_availability_proven=any(p["historical_availability_proven"] for p in covered),
+        historical_availability_proven=not blocked and any(p["historical_availability_proven"] for p in covered),
         proof_timing="RETROSPECTIVE_FACT_NOT_HISTORICAL_PRICE_ADMISSION",
         unresolved_sources=native["unresolved_sources"],
         current_price_basis_compatible=False, formal_eligibility=False, action="no_order")
@@ -856,7 +956,8 @@ def _v3_native_capital_event_classes(analysis, windows, now, read, cache, end, c
     """Classify two zero-issued-share events, never certify the whole window."""
     from ...quote_sessions import CHINA
 
-    events = _operating_events(analysis, windows, now, read, page_cache=cache)
+    events = _operating_events(analysis, windows, now, read, page_cache=cache,
+                               v3_financing_redemptions=True)
     followup = _basis_followup(analysis, None, {"outstanding_authorizations": []},
                               windows, end, events)
     by_id = {}
@@ -1788,8 +1889,9 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
         rounded_capital_observation=rounded_capital,
         closing_market_value_corroboration=market_value_capital,
         engineering_gap=None if compatible else (
-            "已消费期初原件；跨日期股本连续性仍缺原生有效行动链消费者，不能仅补同日报告或人工无变动标志放行。"
-            if native_fields["reports"] else "绑定原件尚未匹配已支持的正式中报股本及分配字段。"),
+            "原生报告区间已重放；未覆盖区间仍需有效行动链消费者及对应原件，详见区间与阻断分类。"
+            if ledger["schema_version"] == _CASH_ONLY_V3 and continuity.get("verified_segments") else
+            "现有原件未形成可消费的全区间普通股证明，须分别检查解析/接线与来源条件。"),
         current_price_basis_compatible=compatible, formal_eligibility=False,
         **cross_date_facts,
         reason_codes=list(dict.fromkeys(gaps)), evidence_bindings=[deepcopy(ref), *evidence])
@@ -2158,8 +2260,25 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                         elif allow_quarterly_report and event["title"].endswith(TITLE):
                             terms = parse_parent_guarantee_event(pages, symbol=analysis["symbol"])
                         else:
-                            terms = parser(pages, symbol=analysis["symbol"])
-                    if terms["published_date"] != published.isoformat():
+                            try:
+                                terms = parser(pages, symbol=analysis["symbol"])
+                            except ValueError:
+                                if not (allow_quarterly_report and v3_financing_redemptions
+                                        and event["title"].endswith("完成股票购买的公告")):
+                                    raise
+                                from ...infrastructure.filings.plan_market_purchase_v2 import parse_plan_market_purchase_v2
+                                terms = parse_plan_market_purchase_v2(pages, symbol=analysis["symbol"])
+                    if (allow_quarterly_report and v3_financing_redemptions
+                            and terms["published_date"] != published.isoformat()
+                            and terms.get("event_type") in {
+                            "REPORTED_ISSUER_FINANCING_ISSUANCE",
+                            "REPORTED_ISSUER_FINANCING_REDEMPTION"}):
+                        from .operating_event_dates_v2 import bind_operating_event_dates_v2
+
+                        terms = bind_operating_event_dates_v2(
+                            terms=terms, published=published,
+                            available_at=window["acquired_at"], source_url=source["source_url"])
+                    elif terms["published_date"] != published.isoformat():
                         raise ValueError("OPERATING_EVENT_DOCUMENT_DATE_MISMATCH")
                     facts.append(dict(binding=binding, source_url=source["source_url"],
                         source_available_at=window["acquired_at"], terms=terms))
@@ -2187,6 +2306,52 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
             if len(matches) == 1:
                 terms["issuer_reported_listing_confirmation"] = matches[0]
     return rows
+
+
+
+def _event_consumption_inventory(analysis, rows):
+    """Separate parsed source facts, implementation gaps and human review.
+
+    This inventory never certifies that an entire announcement has no capital
+    effect. It records actual native outputs, not researcher NO_EFFECT labels.
+    """
+    result = []
+    parser_gaps = {"OPERATING_EVENT_UNSUPPORTED_OR_AMBIGUOUS_LAYOUT",
+                   "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED"}
+    conflicts = {"OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
+                 "OPERATING_EVENT_PUBLICATION_MISMATCH",
+                 "OPERATING_EVENT_OFFICIAL_IDENTITY_MISMATCH"}
+    seen = set()
+    for row in rows:
+        if (row["announcement_id"] in seen
+                or row.get("candidate_binding") != analysis["review_binding"]["candidate_binding"]
+                or row.get("input_descriptor_sha256") != analysis["input_descriptor_sha256"]):
+            raise ValueError("EVENT_INVENTORY_EXACT_CANDIDATE_IDENTITY_REQUIRED")
+        seen.add(row["announcement_id"])
+        reasons = [item["reason"] for item in row["unresolved"]]
+        categories = []
+        if any(reason in parser_gaps for reason in reasons):
+            categories.append("CODE_GAP")
+        if any(reason in conflicts for reason in reasons):
+            categories.append("EVIDENCE_CONFLICT")
+        if any(reason not in parser_gaps | conflicts for reason in reasons):
+            categories.append("SOURCE_OR_LAYOUT_REVIEW_REQUIRED")
+        result.append(dict(announcement_id=row["announcement_id"], title=row["title"],
+            published_at=row["published_at"], source_url=row["source_url"],
+            native_status=row["status"], native_event_types=[
+                fact["terms"]["event_type"] for fact in row["facts"]],
+            verified_source_bindings=[deepcopy(fact["binding"]) for fact in row["facts"]],
+            unresolved_sources=deepcopy(row["unresolved"]), gap_categories=categories,
+            all_originals_parsed=bool(row["facts"]) and not reasons,
+            whole_announcement_capital_effect_verified=False))
+    return dict(schema_version="f2-event-consumption-inventory-v1", rows=result,
+        total_announcements=len(result), parsed_announcements=sum(r["all_originals_parsed"] for r in result),
+        code_gap_announcements=sum("CODE_GAP" in r["gap_categories"] for r in result),
+        evidence_conflict_announcements=sum("EVIDENCE_CONFLICT" in r["gap_categories"] for r in result),
+        source_or_layout_review_announcements=sum("SOURCE_OR_LAYOUT_REVIEW_REQUIRED" in r["gap_categories"] for r in result),
+        candidate_binding=deepcopy(analysis["review_binding"]["candidate_binding"]),
+        input_descriptor_sha256=analysis["input_descriptor_sha256"],
+        materiality_approved=False, current_comparison_granted=False, action="no_order")
 
 
 def _financial_update_closure_status(analysis, financial_events, *, operating_events=()):
@@ -3105,6 +3270,12 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
                 opening_chain["completed_cancellation_replay_error"] = str(error)
         basis_followup = _basis_followup(analysis, reconciliation, opening_chain, windows,
             quote.quote_date, operating_events)
+        checks[3]["details"]["event_consumption_inventory"] = _event_consumption_inventory(
+            analysis, operating_events)
+        if v3_financing_redemptions:
+            from .interim_distribution_followup import read_interim_distribution_followup
+            checks[2]["details"]["interim_distribution_followup"] = read_interim_distribution_followup(
+                analysis, operating_events, quote.quote_date.isoformat())
         for index in (1, 2):
             checks[index]["details"]["opening_action_research"] = opening_actions
             checks[index]["details"]["opening_action_chain"] = opening_chain
