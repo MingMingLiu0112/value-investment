@@ -786,9 +786,11 @@ export function TaskRunFeedback({ task }: { task: ValueWorkbenchTask }) {
 export function TransparentTaskControls({
   symbol,
   onTerminal,
+  initialOperation = "VALUE_RESEARCH_REFRESH",
 }: {
   symbol: string;
   onTerminal?: () => void;
+  initialOperation?: string;
 }) {
   const [task, setTask] = useState<ValueWorkbenchTask>();
   const [items, setItems] = useState<ValueWorkbenchTask[]>([]);
@@ -801,9 +803,7 @@ export function TransparentTaskControls({
   const [network, setNetwork] = useState(false);
   const [limit, setLimit] = useState(30);
   const [prepared, setPrepared] = useState<PreparedWorkbenchOperation[]>([]);
-  const [selectedOperation, setSelectedOperation] = useState(
-    "VALUE_RESEARCH_REFRESH",
-  );
+  const [selectedOperation, setSelectedOperation] = useState(initialOperation);
   const [scenario, setScenario] = useState("bear");
   const [parameter, setParameter] = useState("cost_of_equity");
   const [period, setPeriod] = useState("annual");

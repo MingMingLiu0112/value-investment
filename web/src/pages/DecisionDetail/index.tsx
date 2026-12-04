@@ -1,3 +1,4 @@
+import { LongTermResearchPanel } from "../../components/LongTermResearchPanel";
 import "./value-tracking.css";
 import { LiveOperatingResearchPanel } from "../../components/LiveOperatingResearchPanel";
 import { CompanyProfilePanel } from "../../components/CompanyProfilePanel";
@@ -1262,6 +1263,7 @@ export default function DecisionDetail() {
             </Space>
             <p>查看已有结果不产生模型费用；新建或续跑任务前会核验现有预算。</p>
           </nav>
+          <LongTermResearchPanel symbol={id} />
           <CompanyPeComparison symbol={id} />
           <details id="company-profile">
             <summary>

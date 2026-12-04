@@ -1,3 +1,4 @@
+import { LongTermResearchPanel } from "../../components/LongTermResearchPanel";
 import { ValueTrackingResearchPool } from "../../components/ValueTrackingResearchPool";
 import { SseMainScreeningPanel } from "../../components/SseMainScreeningPanel";
 import "./workbench.css";
@@ -224,7 +225,8 @@ export default function ValueWorkbench() {
             <a href="#value-candidates">研究候选</a>
           </Space>
           <nav className="workbench-jump" aria-label="价值研究导航">
-            <a href="#value-tracking">长期跟踪池</a>
+            <a href="#long-term-research">长期研究</a>
+            <a href="#value-tracking">筛选跟踪队列</a>
             <a href="#value-screening">沪市初筛</a>
             <a href="#value-registered">已登记研究</a>
           </nav>
@@ -233,6 +235,7 @@ export default function ValueWorkbench() {
           type="warning"
           message="本工作台提供研究解释与真实任务操作，不批准投资、不读取个人账户、不下单。"
         />
+        <LongTermResearchPanel />
         <div
           id="value-tracking"
           className="workbench-surface"
