@@ -1034,7 +1034,10 @@ function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
       </details>
       <details>
         <summary>来源引用与输入绑定原稿</summary>
-        <p>输入指纹：{supplied(data.input_fingerprint)}</p>
+        <p>输入描述符 SHA-256：{supplied(data.input_descriptor_sha256)}</p>
+        <p>研究回执路径：{supplied(data.receipt_binding?.path)}</p>
+        <p>研究回执 SHA-256：{supplied(data.receipt_binding?.sha256)}</p>
+        <p>旧版输入指纹：{supplied(data.input_fingerprint)}</p>
         <pre>{supplied(cash.source_refs)}</pre>
         <DetailSection title="输入来源绑定" value={data.source_bindings} />
         <ul>

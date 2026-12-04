@@ -224,6 +224,26 @@ it("shows successor scenario assumptions and counter evidence when the legacy li
   expect(html).toContain("TEST_ONLY_base_RETENTION");
 });
 
+it("keeps descriptor, receipt binding, and legacy fingerprint distinct for a successor", () => {
+  const data = directFixture();
+  data.input_descriptor_sha256 = "c".repeat(64);
+  data.receipt_binding = {
+    path: "runtime/TEST_ONLY-successor/receipt.json",
+    sha256: "d".repeat(64),
+  };
+  delete data.input_fingerprint;
+  const html = renderToStaticMarkup(
+    <FirstResearchInputView data={data} symbol={data.symbol} />,
+  );
+  expect(html).toContain(`输入描述符 SHA-256：${"c".repeat(64)}`);
+  expect(html).toContain(
+    "研究回执路径：runtime/TEST_ONLY-successor/receipt.json",
+  );
+  expect(html).toContain(`研究回执 SHA-256：${"d".repeat(64)}`);
+  expect(html).toContain("旧版输入指纹：未提供");
+  expect(html).not.toContain(`旧版输入指纹：${"c".repeat(64)}`);
+});
+
 it("shows a bound remaining-year CFO split without promoting its owner calculation to a price", () => {
   const data = directFixture();
   data.receipt_binding = {
