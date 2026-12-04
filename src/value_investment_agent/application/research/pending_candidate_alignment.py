@@ -2296,6 +2296,41 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                         elif allow_quarterly_report and event["title"].endswith(TITLE):
                             terms = parse_parent_guarantee_event(pages, symbol=analysis["symbol"])
                         elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"关于20[0-9]{2}年度利润分配预案的公告$", event["title"])):
+                            from ...infrastructure.filings.annual_distribution_proposal_v1 import parse_annual_distribution_proposal
+                            terms = parse_annual_distribution_proposal(pages, symbol=analysis["symbol"],
+                                published_date=published.isoformat())
+                            terms.update(effective_date=None, affected_model_fields=["distributions"],
+                                summary="年度分配预案的股本基准、每股金额及年度合计已勾稽，未消费章节保留待核。",
+                                implication="预案、批准、实施与实际付款分别核验，不能重复扣除模型已有分配。")
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"董事会(?:第[一二三四五六七八九十]+次会议|临时会议)决议公告$", event["title"])):
+                            from ...infrastructure.filings.board_resolution_terms_v1 import parse_board_resolution_terms
+                            terms = parse_board_resolution_terms(pages, symbol=analysis["symbol"])
+                            terms["all_originals_parsed"] = terms["source_terms_complete"] is True
+                            terms["unparsed_sections"] = terms["unresolved_clauses"]
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and (event["title"].endswith("第二次持有人会议决议公告")
+                                   or re.search(r"关于补选(?:20[0-9]{2}年持股计划|长期服务计划)管理委员会委员的公告$", event["title"]))):
+                            from ...infrastructure.filings.holder_governance_terms_v1 import parse_holder_governance_terms
+                            terms = parse_holder_governance_terms(pages, symbol=analysis["symbol"])
+                            terms.update(effective_date=None, affected_model_fields=[],
+                                summary="持有人计划会议或管理委员会变更，保留原议案、日期及表决。",
+                                implication="属于计划治理事实，发行人资本及资金影响仍需单独核验。")
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and event["title"].endswith("业绩说明会的公告")):
+                            from ...infrastructure.filings.investor_meeting_notice_v1 import parse_investor_meeting_notice
+                            notice = parse_investor_meeting_notice(pages, symbol=analysis["symbol"])
+                            if notice.get("all_originals_parsed") is not True:
+                                raise ValueError("INVESTOR_MEETING_PARTIAL_BODY_REQUIRES_REVIEW")
+                            terms = dict(parser_version=notice["schema_version"],
+                                event_type=notice["event_type"], published_date=notice["document_signed_date"],
+                                effective_date=None, terms=notice, all_originals_parsed=True,
+                                summary="业绩说明会召开安排，不能视为会议已经举行或新增财务事实。",
+                                implication="会议披露及问答如产生新信息，需另取实际原件并复核。",
+                                affected_model_fields=[], limitations=["日程不证明实际召开、无重大影响或股本连续性。"],
+                                evidence_excerpts=notice["evidence_excerpts"], action="no_order")
+                        elif (allow_quarterly_report and v3_financing_redemptions
                               and re.search(r"关于股东股份(?:解除质押及再质押的|质押及解除质押的|解除质押|质押)公告$", event["title"])):
                             from ...infrastructure.filings.share_pledge_terms_v1 import parse_share_pledge_terms
                             terms = parse_share_pledge_terms(pages, symbol=analysis["symbol"])
@@ -2351,7 +2386,10 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                         source_available_at=window["acquired_at"], terms=terms))
                     if terms.get("all_originals_parsed") is False:
                         unresolved.append(dict(binding=binding,
-                            reason="PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE",
+                            reason={
+                                "REPORTED_BOARD_RESOLUTION_TERMS": "BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
+                                "REPORTED_ANNUAL_DIVIDEND_PROPOSAL": "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE",
+                            }.get(terms.get("event_type"), "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"),
                             parsing_scope=terms.get("parsing_scope"),
                             unparsed_sections=deepcopy(terms.get("unparsed_sections", []))))
                 except (ValueError, KeyError, TypeError, OSError, ArithmeticError) as error:
@@ -2390,7 +2428,9 @@ def _event_consumption_inventory(analysis, rows):
     result = []
     parser_gaps = {"OPERATING_EVENT_UNSUPPORTED_OR_AMBIGUOUS_LAYOUT",
                    "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED",
-                   "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"}
+                   "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE",
+                   "BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
+                   "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE"}
     conflicts = {"OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
                  "OPERATING_EVENT_PUBLICATION_MISMATCH",
                  "OPERATING_EVENT_OFFICIAL_IDENTITY_MISMATCH",

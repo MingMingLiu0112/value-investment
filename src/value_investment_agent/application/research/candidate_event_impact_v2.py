@@ -3,6 +3,22 @@ from .candidate_event_impact import build_candidate_event_impact
 
 # These are review obligations, not default NO_EFFECT or financing assumptions.
 _REVIEW = {
+    "REPORTED_BOARD_RESOLUTION_TERMS": (
+        "BOARD_RESOLUTION_EXECUTION_AND_IMPACT_REVIEW_REQUIRED",
+        "董事会审议及表决不等于议案执行；融资、分配或资本行动须与对应实施原件关联。",
+        ["议案完整正文及相关附件", "需股东会批准事项的后续决议", "实际实施与同候选经济影响"]),
+    "HOLDER_PLAN_COMMITTEE_REPLACEMENT": (
+        "HOLDER_GOVERNANCE_REVIEW_REQUIRED",
+        "持有人管理委员会更换只证明计划治理变化，不能据此认定发行人无影响。",
+        ["计划权限及发行人义务变化", "与当前候选相关的经济影响复核"]),
+    "HOLDER_PLAN_MEETING_RESOLUTION": (
+        "HOLDER_GOVERNANCE_REVIEW_REQUIRED",
+        "持有人会议表决与发行人股东会、资本行动分开，未证明资金到账或股数连续。",
+        ["计划管理办法与权利变化", "同候选相关义务与实施原件"]),
+    "REPORTED_EARNINGS_BRIEFING_NOTICE": (
+        "MEETING_SCHEDULE_NOT_RESEARCH_UPDATE",
+        "说明会日程不是实际业绩更新；实际问答和新披露需独立核验。",
+        ["实际召开及发布的问答原件", "新信息对同候选假设的影响"]),
     "REPORTED_DFI_REGISTRATION_APPLICATION": (
         "FINANCING_REGISTRATION_NOT_FUNDING",
         "申请注册只证明融资计划与待批准上限，不是已获融资、无条件授信或到账。",

@@ -1785,7 +1785,14 @@ function OperatingEventResearch({
             <h6>
               {text(row.title)} · {text(row.published_at)}
             </h6>
-            {row.status === "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW" &&
+            {row.status === "PARTIALLY_VERIFIED_SOURCE_TERMS" && (
+              <p>
+                仅以下条款已核验；未消费正文仍是代码或核验缺口。本公告尚不能作为完整事实进入现金核验。
+              </p>
+            )}
+            {(row.status ===
+              "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW" ||
+              row.status === "PARTIALLY_VERIFIED_SOURCE_TERMS") &&
             facts.length ? (
               facts.map((fact, i) => {
                 const terms = object(fact.terms) ? fact.terms : {};
@@ -1793,7 +1800,10 @@ function OperatingEventResearch({
                 return (
                   <div key={i}>
                     <p>
-                      原件事实：{text(terms.summary, "原件字段见下方明细。")}
+                      {row.status === "PARTIALLY_VERIFIED_SOURCE_TERMS"
+                        ? "部分已核条款："
+                        : "原件事实："}
+                      {text(terms.summary, "原件字段见下方明细。")}
                     </p>
                     <p>
                       候选影响待核：
@@ -1851,6 +1861,17 @@ function OperatingEventResearch({
                 {row.unresolved.filter(object).map((item, i) => (
                   <div key={i}>
                     <Reasons value={[item.reason]} />
+                    {Array.isArray(item.unparsed_sections) &&
+                      item.unparsed_sections.length > 0 && (
+                        <pre
+                          style={{
+                            whiteSpace: "pre-wrap",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          {JSON.stringify(item.unparsed_sections, null, 2)}
+                        </pre>
+                      )}
                     <AlignmentEvidence value={[item.binding]} />
                   </div>
                 ))}

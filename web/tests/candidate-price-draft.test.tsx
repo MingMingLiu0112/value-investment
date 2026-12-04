@@ -1566,6 +1566,9 @@ it("keeps partial event originals out of complete cash evidence and shows the fa
         unresolved: [
           {
             reason: "OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
+            unparsed_sections: [
+              { scope: "agenda_2", text: "TEST_ONLY 尚未消费的担保条款" },
+            ],
             binding: {
               path: "runtime/test-only/bad.pdf",
               sha256: "a".repeat(64),
@@ -1580,6 +1583,8 @@ it("keeps partial event originals out of complete cash evidence and shows the fa
   expect(html).toContain("未完成的原件核验");
   expect(html).toContain("OPERATING_EVENT_DOCUMENT_DATE_MISMATCH");
   expect(html).toContain("runtime/test-only/bad.pdf");
+  expect(html).toContain("部分已核条款：");
+  expect(html).toContain("TEST_ONLY 尚未消费的担保条款");
   expect(html).not.toContain("原件事实：不得当完整核验结果展示");
   expect(html).not.toContain("当前研究比较口径已核验，仍未批准");
 });
