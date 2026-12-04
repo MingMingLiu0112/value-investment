@@ -396,12 +396,9 @@ export function EventConsumptionInventory({ value }: { value: unknown }) {
   if (rows.length !== value.total_announcements) return null;
   const counts = [
     ["已解析原件公告", value.parsed_announcements],
-    ["CODE_GAP", value.code_gap_announcements],
-    ["EVIDENCE_CONFLICT", value.evidence_conflict_announcements],
-    [
-      "SOURCE_OR_LAYOUT_REVIEW_REQUIRED",
-      value.source_or_layout_review_announcements,
-    ],
+    ["代码尚未支持（CODE_GAP）", value.code_gap_announcements],
+    ["原件冲突（EVIDENCE_CONFLICT）", value.evidence_conflict_announcements],
+    ["来源或版式待核", value.source_or_layout_review_announcements],
   ] as const;
   if (counts.some(([, count]) => !Number.isInteger(count) || Number(count) < 0))
     return null;
@@ -410,6 +407,12 @@ export function EventConsumptionInventory({ value }: { value: unknown }) {
       <p>
         公告 {rows.length} 份；
         {counts.map(([label, count]) => `${label} ${count}`).join("；")}。
+        {Number.isInteger(value.partially_parsed_announcements) && (
+          <>
+            其中已提取部分条款 {Number(value.partially_parsed_announcements)}{" "}
+            份（未计入完整解析）。
+          </>
+        )}
         已解析不代表整份公告股本影响已核清，也不代替人工重大性复核。
       </p>
       <details>
@@ -423,6 +426,22 @@ export function EventConsumptionInventory({ value }: { value: unknown }) {
                 : row.all_originals_parsed === true
                   ? "原件已解析；整公告影响仍待复核"
                   : "待复核"}
+              {Array.isArray(row.unresolved_sources) &&
+                row.unresolved_sources
+                  .filter(object)
+                  .map((source, sourceIndex) => (
+                    <p key={sourceIndex} style={{ overflowWrap: "anywhere" }}>
+                      待核原因：
+                      {source.reason ===
+                      "SHARE_PLEDGE_TOTAL_SHARE_PERCENT_CONFLICT"
+                        ? "披露比例口径待核：合计比例与直接计算不一致，可能来自逐项舍入后求和；不据此认定股数错误。"
+                        : source.reason ===
+                            "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"
+                          ? "已核对担保协议上限及累计余额，其他条款尚未完整解析；不能据此确认全部义务或提款。"
+                          : text(source.reason)}
+                      <AlignmentEvidence value={[source.binding]} />
+                    </p>
+                  ))}
               <AlignmentEvidence value={row.verified_source_bindings} />
             </li>
           ))}

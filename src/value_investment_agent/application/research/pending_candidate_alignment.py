@@ -2185,6 +2185,26 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                             limitations=["公告列示日程，不证明实际支付、模型已包含或比较日股本。"],
                             action="no_order",
                         )
+                    elif (allow_quarterly_report and v3_financing_redemptions
+                          and (annual_title := re.search(r"(20[0-9]{2})年年度权益分派实施公告$", event["title"]))):
+                        schedule = _cash_terms(pages, analysis["symbol"])
+                        if (schedule.get("distribution_period") != "年度"
+                                or schedule.get("distribution_year") != annual_title[1]):
+                            raise ValueError("ANNUAL_IMPLEMENTATION_ORIGINAL_PERIOD_MISMATCH")
+                        # Project the existing complete-original cash contract into
+                        # the established event consumer; never infer payment.
+                        observation = dict(schedule,
+                            dividend_fiscal_year=schedule["distribution_year"],
+                            agency_payment_date=schedule["cash_payment_date"],
+                            dividend_per_10_shares_cny=str(Decimal(schedule["cash_per_share"]) * 10))
+                        terms = dict(event_type="REPORTED_ANNUAL_DIVIDEND_IMPLEMENTATION_SCHEDULE",
+                            published_date=schedule["published_date"], effective_date=None,
+                            summary=f"年度实施公告列示每股派现{schedule['cash_per_share']}元，"
+                                    f"登记日{schedule['record_date']}、除息日{schedule['ex_date']}。",
+                            implication="按原件日程核对期间权益及模型分配；实际到账单独核验。",
+                            terms=observation, affected_model_fields=["shareholder_distributions"],
+                            limitations=["实施日程不证明实际付款、窗口完整或当前股本连续。"],
+                            action="no_order")
                     elif allow_quarterly_report and (dividend_title := re.search(
                             r"(20[0-9]{2})年度分红派息实施公告$", event["title"])):
                         from ...infrastructure.filings.native_capital_observation_v1 import parse_native_capital_observation
@@ -2257,8 +2277,55 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                             terms = parse_quarter_operating_breakdown(pages, symbol=analysis["symbol"])
                         elif allow_quarterly_report and re.search(YTD_TITLE_PATTERN + "$", event["title"]):
                             terms = parse_ytd_operating_breakdown(pages, symbol=analysis["symbol"])
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"关于20[0-9]{2}年(?:第一季度|半年度|年度)经营数据的公告$", event["title"])):
+                            from ...infrastructure.filings.period_operating_breakdown_v2 import parse_period_operating_breakdown
+                            terms = parse_period_operating_breakdown(pages, symbol=analysis["symbol"])
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"关于为(?:全资|控股)子公司提供担保的进展公告$", event["title"])):
+                            from ...infrastructure.filings.parent_guarantee_progress_v2 import parse_parent_guarantee_progress_v2
+                            if event["title"].endswith(TITLE):
+                                try:
+                                    terms = parse_parent_guarantee_event(pages, symbol=analysis["symbol"])
+                                except ValueError as error:
+                                    if str(error) != "PARENT_GUARANTEE_TERM_MISSING_OR_AMBIGUOUS":
+                                        raise
+                                    terms = parse_parent_guarantee_progress_v2(pages, symbol=analysis["symbol"])
+                            else:
+                                terms = parse_parent_guarantee_progress_v2(pages, symbol=analysis["symbol"])
                         elif allow_quarterly_report and event["title"].endswith(TITLE):
                             terms = parse_parent_guarantee_event(pages, symbol=analysis["symbol"])
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"关于股东股份(?:解除质押及再质押的|质押及解除质押的|解除质押|质押)公告$", event["title"])):
+                            from ...infrastructure.filings.share_pledge_terms_v1 import parse_share_pledge_terms
+                            terms = parse_share_pledge_terms(pages, symbol=analysis["symbol"])
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and event["title"].endswith(("关于申请注册发行多品种债务融资工具（DFI）的公告",
+                                  "关于申请注册发行多品种债务融资工具(DFI)的公告",
+                                  "关于收到中国银行间市场交易商协会《接受注册通知书》的公告"))):
+                            from ...infrastructure.filings.financing_registration_terms_v1 import parse_financing_registration_terms
+                            registration = parse_financing_registration_terms(pages, symbol=analysis["symbol"])
+                            if registration.get("all_originals_parsed") is not True:
+                                raise ValueError("FINANCING_REGISTRATION_PARTIAL_BODY_REQUIRES_REVIEW")
+                            terms = dict(parser_version=registration["schema_version"],
+                                event_type=registration["event_type"],
+                                published_date=registration["document_signed_date"], effective_date=None,
+                                terms=registration, summary="债务融资工具注册申请或接受注册，未证明实际发行及到账。",
+                                implication="后续发行、到期及现金到账须分别核验；注册不能补足预测融资。",
+                                affected_model_fields=["financing_assumptions"],
+                                limitations=["注册资格及额度不等于无条件授信、发行本金或已获融资。"],
+                                evidence_excerpts=registration["evidence_excerpts"], action="no_order")
+                        elif (allow_quarterly_report and v3_financing_redemptions
+                              and re.search(r"关于20[0-9]{2}年度第[一二三四五六七八九十、]+期(?:超短期融资券|科技创新债券)发行结果的公告$", event["title"])
+                              ):
+                            from ...infrastructure.filings.multi_issue_financing_v1 import parse_multi_issue_financing_terms
+                            try:
+                                terms = parser(pages, symbol=analysis["symbol"])
+                            except ValueError as error:
+                                if str(error) not in {"OPERATING_EVENT_UNSUPPORTED_OR_AMBIGUOUS_LAYOUT",
+                                                      "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED"}:
+                                    raise
+                                terms = parse_multi_issue_financing_terms(pages, symbol=analysis["symbol"])
                         else:
                             try:
                                 terms = parser(pages, symbol=analysis["symbol"])
@@ -2282,6 +2349,11 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                         raise ValueError("OPERATING_EVENT_DOCUMENT_DATE_MISMATCH")
                     facts.append(dict(binding=binding, source_url=source["source_url"],
                         source_available_at=window["acquired_at"], terms=terms))
+                    if terms.get("all_originals_parsed") is False:
+                        unresolved.append(dict(binding=binding,
+                            reason="PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE",
+                            parsing_scope=terms.get("parsing_scope"),
+                            unparsed_sections=deepcopy(terms.get("unparsed_sections", []))))
                 except (ValueError, KeyError, TypeError, OSError, ArithmeticError) as error:
                     unresolved.append(dict(binding=binding, reason=str(error)))
             rows.append(dict(announcement_id=identity, title=event["title"],
@@ -2317,10 +2389,12 @@ def _event_consumption_inventory(analysis, rows):
     """
     result = []
     parser_gaps = {"OPERATING_EVENT_UNSUPPORTED_OR_AMBIGUOUS_LAYOUT",
-                   "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED"}
+                   "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED",
+                   "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"}
     conflicts = {"OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
                  "OPERATING_EVENT_PUBLICATION_MISMATCH",
-                 "OPERATING_EVENT_OFFICIAL_IDENTITY_MISMATCH"}
+                 "OPERATING_EVENT_OFFICIAL_IDENTITY_MISMATCH",
+                 "SHARE_PLEDGE_CUMULATIVE_ROLLFORWARD_CONFLICT"}
     seen = set()
     for row in rows:
         if (row["announcement_id"] in seen
@@ -2346,6 +2420,7 @@ def _event_consumption_inventory(analysis, rows):
             whole_announcement_capital_effect_verified=False))
     return dict(schema_version="f2-event-consumption-inventory-v1", rows=result,
         total_announcements=len(result), parsed_announcements=sum(r["all_originals_parsed"] for r in result),
+        partially_parsed_announcements=sum(r["native_status"] == "PARTIALLY_VERIFIED_SOURCE_TERMS" for r in result),
         code_gap_announcements=sum("CODE_GAP" in r["gap_categories"] for r in result),
         evidence_conflict_announcements=sum("EVIDENCE_CONFLICT" in r["gap_categories"] for r in result),
         source_or_layout_review_announcements=sum("SOURCE_OR_LAYOUT_REVIEW_REQUIRED" in r["gap_categories"] for r in result),
@@ -3228,7 +3303,12 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
             ready = (all(item["status"] == "PASS" for item in checks)
                      and bridge.bridge_status == "READY" and not bridge.blockers)
         from .candidate_event_impact import build_candidate_event_impact
-        checks[3]["details"]["candidate_event_impact"] = build_candidate_event_impact(analysis, operating_events)
+        if v3_financing_redemptions:
+            from .candidate_event_impact_v2 import build_candidate_event_impact_v2
+            impact_builder = build_candidate_event_impact_v2
+        else:
+            impact_builder = build_candidate_event_impact
+        checks[3]["details"]["candidate_event_impact"] = impact_builder(analysis, operating_events)
         from ...infrastructure.filings.opening_action_terms import parse_opening_action_terms
         # A covered scan can start before the valuation date. Reuse the verified
         # distribution originals for opening research without treating the rest

@@ -679,6 +679,12 @@ jobs:
           tests/test_plan_market_purchase_v2.py
           tests/test_native_continuity_conflicts.py
           tests/test_operating_event_dates_v2.py
+          tests/test_f2_common_event_families.py
+          tests/test_share_pledge_terms_v1.py
+          tests/test_financing_registration_terms_v1.py
+          tests/test_multi_issue_financing_v1.py
+          tests/test_period_operating_breakdown_v2.py
+          tests/test_parent_guarantee_progress_v2.py
           tests/test_sse_capital_checkpoint_v1.py
           tests/test_parent_guarantee_event.py tests/test_quarter_operating_breakdown.py
           tests/test_materiality_v4_candidate.py

@@ -42,14 +42,18 @@ it("shows bounded F2 source inventory, interim gap and native continuity", () =>
             title: "未解析",
             all_originals_parsed: false,
             gap_categories: ["CODE_GAP"],
+            unresolved_sources: [
+              { binding: source, reason: "UNSUPPORTED_ORIGINAL_BODY" },
+            ],
             verified_source_bindings: [],
           },
         ],
       }}
     />,
   );
-  expect(inventory).toContain("CODE_GAP 1");
+  expect(inventory).toContain("代码尚未支持（CODE_GAP） 1");
   expect(inventory).toContain("人工重大性复核");
+  expect(inventory).toContain("待核原因：UNSUPPORTED_ORIGINAL_BODY");
   expect(inventory).toContain("原件已解析；整公告影响仍待复核");
   const interim = renderToStaticMarkup(
     <InterimDistributionFollowup
