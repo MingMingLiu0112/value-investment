@@ -2697,7 +2697,7 @@ def _assess(analysis, valuation, quote, quote_result, windows, scans, reconcilia
         "ex_entitlement_coverage_complete" if entitlement_comparison else "period_cash_coverage_complete") is True
     checks.append(_check("distributions", "PASS" if distribution_pass else "BLOCKED",
         [] if distribution_pass else list(dict.fromkeys(["PERIOD_DISTRIBUTIONS_AND_MODEL_INCLUSION_NOT_RECONCILED", *basis_reasons])),
-        ("除息权益研究比较已核验生效权益及模型精确消费；不证明任何渠道实付，不授予股息入账。"
+        ("按已生效除息和模型精确消费核验权益比较；各项通过后才可比较。不证明任何渠道实付，不授予股息入账。"
          if entitlement_comparison else
          "估值已包含条件分配路径；须核验期间实际除息、支付及其是否已内含，不能把预测分红再加回，也不能仅凭本期无公告认定无分配。"),
         analysis["source_bindings"], period_from=start.isoformat(), period_to=end.isoformat() if end else None,

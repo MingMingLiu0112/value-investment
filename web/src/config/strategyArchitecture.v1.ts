@@ -54,8 +54,8 @@ export interface DeliveryReview {
   runHref: string;
 }
 export const deliveryReviewMeta = {
-  reviewedAt: "2026-12-03",
-  baseline: "86958af4",
+  reviewedAt: "2026-12-04",
+  baseline: "ab8e3ce8",
   kind: "本轮仅更新F2/G1消费与验收；其他模块保留各自历史证据，不是实时运行状态",
 } as const;
 export interface Stage {
