@@ -113,6 +113,7 @@ def read_aligned_owner_distribution_price(*, root, view, alignment, now):
     from zoneinfo import ZoneInfo
 
     from ...research_artifact_codecs import ValuationResultCodec
+    from ...price_bridge import price_bridge_from_payload
     from ..decision.direct_owner_cash_price_draft_v1 import draft_direct_owner_cash_price
     from ..research.pending_candidate_alignment import CHECK_IDS, CONFIG_DIRECTORY
     from ..research.value_research_analysis import _bound
@@ -131,7 +132,8 @@ def read_aligned_owner_distribution_price(*, root, view, alignment, now):
             or alignment.get("action") != "no_order"
             or alignment.get("formal_eligibility") is not False
             or [row.get("id") for row in checks] != list(CHECK_IDS)
-            or any(row.get("status") != "PASS" for row in checks)):
+            or alignment.get("reason_codes") != []
+            or any(row.get("status") != "PASS" or row.get("reason_codes") != [] for row in checks)):
         return dict(status="BLOCKED", reason_codes=["EXACT_F2_ALIGNMENT_REQUIRED"], action="no_order")
     try:
         refs = alignment["evidence_bindings"]
@@ -149,6 +151,20 @@ def read_aligned_owner_distribution_price(*, root, view, alignment, now):
             raise ValueError("EXACT_PRICE_POLICY_IDENTITY_MISMATCH")
         value = view["valuation"]
         valuation = ValuationResultCodec().from_payload(value)
+        validity = alignment.get("model_validity") or {}
+        quote = alignment.get("quote") or {}
+        bridge = price_bridge_from_payload(valuation, alignment["price_bridge"],
+                                          model_validity_payload=validity)
+        if (bridge.blockers or validity.get("status") != "VALID"
+                or validity.get("blockers") != [] or quote.get("status") != "QUALIFIED"
+                or quote.get("reason_codes") != []
+                or quote.get("quote_date") != quote.get("latest_completed_session")
+                or bridge.quote_date is None
+                or bridge.quote_date.isoformat() != quote.get("quote_date")
+                or alignment.get("quote_date") != quote.get("quote_date")
+                or alignment.get("valuation_date") != value["valuation_date"]
+                or str(bridge.current_price) != quote.get("current_price")):
+            raise ValueError("F2_BRIDGE_QUOTE_OR_VALIDITY_NOT_RECONCILED")
         plan = dict(symbol=view["symbol"], action="no_order",
                     research_version=view["research_case"]["research_version"],
                     valuation_input_version=descriptor, model_id=value["model_type"],

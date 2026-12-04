@@ -158,7 +158,9 @@ def test_not_ready_valuation_rejected(inputs):
 
 
 @pytest.mark.parametrize("fault", [None, "failed_check", "wrong_candidate", "expired", "policy_tampered",
-                                  "unready_valuation", "blocked_valuation", "changed_scenario"])
+                                  "unready_valuation", "blocked_valuation", "changed_scenario",
+                                  "check_reason", "alignment_reason", "bridge_reason", "bridge_symbol",
+                                  "bridge_date", "quote_date", "quote_amount", "quote_stale", "validity_reason"])
 def test_successor_policy_requires_exact_f2_and_explicit_bound_rules(tmp_path, inputs, fault):
     from datetime import datetime, timezone
     from hashlib import sha256
@@ -197,16 +199,43 @@ def test_successor_policy_requires_exact_f2_and_explicit_bound_rules(tmp_path, i
         action="no_order", candidate_binding=candidate if fault != "wrong_candidate" else {},
         input_descriptor_sha256=descriptor, rule_config=rule))
     config = write(f"{CONFIG_DIRECTORY}/{candidate['sha256']}.json", dict(price_policy_binding=policy))
-    checks = [dict(id=key, status="PASS") for key in CHECK_IDS]
+    checks = [dict(id=key, status="PASS", reason_codes=[]) for key in CHECK_IDS]
     if fault == "failed_check":
         checks[1]["status"] = "BLOCKED"
     if fault == "policy_tampered":
         (tmp_path / policy["path"]).write_text("{}", encoding="utf-8")
+    from value_investment_agent.model_validity import ModelValidity
+    from value_investment_agent.price_bridge import bridge_with_quote
+    from value_investment_agent.quote_snapshot import QuoteSnapshot
+    valid = ModelValidity(model_id="TEST_ONLY_V1", symbol="000568",
+        model_as_of=date(2025,12,31), valid_from=date(2025,12,31),
+        last_material_event_check=now.date(), financial_statement_changed=False,
+        capital_structure_changed=False, material_event_found=False, status="VALID",
+        blockers=[], evidence_refs=[{"id":"TEST_ONLY_validity"}])
+    quoted = QuoteSnapshot("000568", now.date(), Decimal("15"), "verified_close",
+                           [{"id":"TEST_ONLY_quote", "sha256":"b" * 64}])
+    bridge = bridge_with_quote(valuation(), valid, quoted)
     alignment = dict(status="ALIGNED_FOR_RESEARCH_COMPARISON", candidate_binding=candidate,
         input_descriptor_sha256=descriptor, evaluated_at=now.isoformat(), action="no_order",
         formal_eligibility=False, currentpricecomparison=True, checks=checks,
-        price_bridge={"bridge_status": "READY"}, quote_date="2026-11-16",
+        price_bridge=json.loads(bridge.to_json()), quote_date="2026-11-16",
+        valuation_date="2025-12-31", reason_codes=[], model_validity=json.loads(valid.to_json()),
+        quote=dict(status="QUALIFIED", current_price="15", quote_date="2026-11-16",
+                   latest_completed_session="2026-11-16", reason_codes=[]),
         evidence_bindings=[candidate, config])
+    mutations = {
+        "check_reason": lambda: checks[0]["reason_codes"].append("TEST_ONLY_missing"),
+        "alignment_reason": lambda: alignment["reason_codes"].append("TEST_ONLY_missing"),
+        "bridge_reason": lambda: alignment["price_bridge"]["blockers"].append("TEST_ONLY_missing"),
+        "bridge_symbol": lambda: alignment["price_bridge"].update(symbol="600887"),
+        "bridge_date": lambda: alignment["price_bridge"].update(quote_date="2026-11-15"),
+        "quote_date": lambda: alignment["quote"].update(quote_date="2026-11-15"),
+        "quote_amount": lambda: alignment["quote"].update(current_price="16"),
+        "quote_stale": lambda: alignment["quote"].update(latest_completed_session="2026-11-17"),
+        "validity_reason": lambda: alignment["model_validity"]["blockers"].append("TEST_ONLY_missing"),
+    }
+    if fault in mutations:
+        mutations[fault]()
     result = read_aligned_owner_distribution_price(root=tmp_path, view=view, alignment=alignment, now=now)
     assert result["action"] == "no_order"
     if fault is None:

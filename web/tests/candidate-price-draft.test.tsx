@@ -1411,3 +1411,37 @@ it("renders verified historical capital checkpoints without promoting current sh
   expect(html).toContain("2026-10-30");
   expect(html).not.toContain("999999");
 });
+
+it.each(["ENTITLEMENT_BASIS_VERIFIED", "BLOCKED"])(
+  "keeps ex-dividend entitlement (%s) separate from settlement and overall admission",
+  (status) => {
+    const review = alignmentFixture();
+    const check = review.conditional_price!.alignment!.checks!.find(
+      (row) => row.id === "distributions",
+    )!;
+    check.details = {
+      reconciliation: {
+        ...reconciliationExample,
+        comparison_basis: "EX_DIVIDEND_ENTITLEMENT",
+        actual_payment_verified: false,
+        dividend_booking_eligible: false,
+        cash_only_v3_proof: {
+          schema_version: "cash-only-cross-date-entitlement-v3",
+          status,
+          action: "no_order",
+        },
+      },
+    };
+    const html = renderToStaticMarkup(<CandidatePriceDraft review={review} />);
+    expect(html).toContain("比价口径：除息权益");
+    expect(html).toContain("实际到账未核验");
+    expect(html).toContain("不计入已收股息");
+    expect(html).not.toContain("当前研究比较口径已核验");
+    expect(html).not.toContain("实际付款已核验");
+    expect(html).toContain(
+      status === "BLOCKED"
+        ? "除息权益链仍待核验"
+        : "当前比较仍须通过股本、事件和模型检查",
+    );
+  },
+);

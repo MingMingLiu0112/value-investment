@@ -751,8 +751,158 @@ def _market_value_share_corroboration(binding, *, symbol, comparison_date, now, 
                 exact_registry_count=False, continuity_verified=False, action="no_order")
 
 
+def _cash_only_native_continuity(analysis, start, end, now, native_sources, read, cache):
+    """Native retrospective period fact; not historical price admission.
+
+    Consume cold-analysis sources with the existing native conflict guards and
+    opening-class bridge. Ledger proof booleans are deliberately not inputs.
+    Publication after the requested interval never supplies historical PIT.
+    """
+    from ...quote_sessions import CHINA
+
+    opening_reasons, opening_bindings = [], []
+    try:
+        opening = Decimal(str(analysis["consumed_operating_inputs"]["ordinary_shares"]))
+        if not opening.is_finite() or opening <= 0 or opening != opening.to_integral_value():
+            raise ValueError("V3_OPENING_POSITIVE_INTEGER_SHARES_REQUIRED")
+        bound = {(b["path"], b["sha256"]) for b in analysis["source_bindings"]}
+        anchors = [a for a in analysis.get("official_fact_anchors", [])
+                   if a.get("field") == "ordinary_shares"
+                   and a.get("period_end") == start.isoformat()]
+        if not anchors:
+            raise ValueError("V3_EXACT_OPENING_ORDINARY_SHARE_ANCHOR_REQUIRED")
+        for anchor in anchors:
+            value = Decimal(str(anchor["source_value"]))
+            if anchor.get("unit") != "shares" or not value.is_finite() or value != opening:
+                raise ValueError("V3_OPENING_SHARE_QUANTITY_OR_UNIT_CONFLICT")
+            sources = [s for s in analysis.get("source_catalog", [])
+                       if s.get("id") == anchor["source_id"]]
+            if len(sources) != 1:
+                raise ValueError("V3_OPENING_SOURCE_IDENTITY_AMBIGUOUS")
+            source = sources[0]
+            url = urlparse(source["location"])
+            if (source.get("kind") != "official_issuer_filing"
+                    or (source.get("issuer_identity") or {}).get("security_code") != analysis["symbol"]
+                    or (source["local_path"], source["sha256"]) not in bound
+                    or url.scheme != "https" or url.hostname != "static.cninfo.com.cn"
+                    or not re.fullmatch(r"/finalpage/\d{4}-\d{2}-\d{2}/\d+\.PDF", url.path, re.I)
+                    or anchor["source_id"] != "cninfo:" + url.path.rsplit("/", 1)[1].split(".")[0]):
+                raise ValueError("V3_OPENING_EXACT_ISSUER_ORIGINAL_NOT_BOUND")
+            binding = dict(path=source["local_path"], sha256=source["sha256"])
+            read(binding)
+            opening_bindings.append(binding)
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as error:
+        opening_reasons.append(str(error))
+
+    native = _native_basis_fields(analysis, start, now.astimezone(CHINA).date(), now,
+                                 native_sources, read, cache, [])
+    proofs = []
+    for report in native["reports"]:
+        terms = report["terms"]
+        if (report["status"] != "NATIVE_CAPITAL_CHECKPOINT_VERIFIED"
+                or terms.get("kind") != "H1_REPORT_UNCHANGED"
+                or terms.get("unchanged_report_period") is not True
+                or terms.get("inherited_opening_class_scope") is not True):
+            continue
+        first, last = _day(terms["period_start"]), _day(terms["period_end"])
+        scope_verified = (not opening_reasons and terms.get("symbol") == analysis["symbol"]
+                  and terms.get("share_scope") == "TOTAL_ISSUED_SHARES"
+                  and Decimal(str(terms["ordinary_shares"])) == opening
+                  and first.toordinal() == start.toordinal() + 1)
+        covers = scope_verified and start < end <= last
+        cutoff = datetime.combine(end, time(15), tzinfo=CHINA)
+        pit = (_day(report["published_date"]) <= end
+               and datetime.fromisoformat(report["source_available_at"]) <= cutoff)
+        proofs.append(dict(evidence_binding=deepcopy(report["binding"]),
+            source_url=report["source_url"], published_date=report["published_date"],
+            source_available_at=report["source_available_at"],
+            period_start=first.isoformat(), period_end=last.isoformat(),
+            ordinary_shares=terms["ordinary_shares"],
+            exact_opening_ordinary_share_scope_verified=scope_verified,
+            physical_pages=deepcopy(terms["term_pages"]),
+            covers_requested_interval=covers, historical_availability_proven=pit))
+    covered = [proof for proof in proofs if proof["covers_requested_interval"]]
+    return dict(status="NATIVE_PERIOD_CONTINUITY_VERIFIED" if covered else "UNVERIFIED",
+        scope="REPORT_PERIOD_ONLY_NOT_PENDING_ACTION_OR_DISTRIBUTION_COMPLETENESS",
+        valuation_date=start.isoformat(), comparison_date=end.isoformat(), proofs=proofs,
+        opening_evidence_bindings=opening_bindings, opening_reason_codes=opening_reasons,
+        historical_availability_proven=any(p["historical_availability_proven"] for p in covered),
+        proof_timing="RETROSPECTIVE_FACT_NOT_HISTORICAL_PRICE_ADMISSION",
+        unresolved_sources=native["unresolved_sources"],
+        current_price_basis_compatible=False, formal_eligibility=False, action="no_order")
+
+
+def _cash_only_retained_window(root, analysis, windows, start, end, now, read):
+    """Reverify archive bytes; caller completeness flags are not evidence."""
+    try:
+        refs = [window["observation_binding"] for window in windows]
+        replayed, _ = _event_windows(root, analysis, refs, now, read)
+        complete = [w for w in replayed if w["full_calendar_window_elapsed"]
+                    and w["coverage_status"] == "COMPLETE"]
+        gaps = _publication_window_gaps(complete, start, end)
+        return dict(status="VERIFIED" if complete and not gaps else "UNVERIFIED",
+            scope="PUBLICATION_COVERAGE_NOT_EFFECTIVE_ACTION_OR_MATERIALITY_CLOSURE",
+            publication_window_gaps=gaps, windows=replayed,
+            reason_codes=[] if complete and not gaps else ["V3_COMPLETE_RETAINED_WINDOW_REQUIRED"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return dict(status="UNVERIFIED", windows=[],
+            reason_codes=["V3_RETAINED_WINDOW_REPLAY_FAILED"], detail=str(error))
+
+
+_CASH_ONLY_V3 = "pending-candidate-basis-reconciliation-v3-entitlement-only"
+
+
+def _cash_only_authenticated_materiality(root, analysis, binding, windows, now, read):
+    """Retain authenticated model review; never infer capital/action facts."""
+    result = dict(status="UNVERIFIED", review_binding=deepcopy(binding),
+                  scope="MODEL_MATERIALITY_ONLY_NOT_CAPITAL_OR_DISTRIBUTION_FACT",
+                  reason_codes=[])
+    if binding is None:
+        result["reason_codes"] = ["V3_EXACT_AUTHENTICATED_EVENT_REVIEW_REQUIRED"]
+        return result
+    try:
+        replayed, scans = _event_windows(root, analysis,
+            [w["observation_binding"] for w in windows], now, read)
+        review, route = _materiality(root, analysis, binding, replayed, scans, now, read)
+        if review is None or route["status"] != "EXISTING_AUTHENTICATED_MATERIALITY_REPLAYED":
+            raise ValueError("V3_AUTHENTICATED_REVIEW_UNAVAILABLE: " + route["status"])
+        # A review descriptor includes the later event scan and therefore has
+        # a different hash from the frozen valuation descriptor. Bind through
+        # the native review envelope's exact original receipt instead.
+        package_ref = analysis["review_binding"]["package_binding"]
+        envelope = load_json_object(read(package_ref), "v3 native review input")
+        if (envelope.get("receipt_binding") != analysis["review_binding"]["candidate_binding"]
+                or envelope.get("input_descriptor_sha256") != analysis["input_descriptor_sha256"]):
+            raise ValueError("V3_AUTHENTICATED_REVIEW_EXACT_CANDIDATE_ENVELOPE_REQUIRED")
+        packet = load_json_object(read(binding), "v3 authenticated materiality packet")
+        raw = load_json_object(read(packet["bindings"]["event_materiality"]), "v3 materiality semantics")
+        decisions = raw["decisions"]
+        announced = {a["announcement_id"]: a for w in replayed for a in w["announcements"]}
+        if (len(decisions) != len(announced)
+                or {d["announcement_id"] for d in decisions} != set(announced)):
+            raise ValueError("V3_SIGNED_DECISIONS_DO_NOT_COVER_EXACT_WINDOW")
+        for decision in decisions:
+            identity = decision["announcement_id"]
+            event = announced[identity]
+            if not any(decision["source_sha256"] == ref["sha256"]
+                       and decision["source_ref"].get("path") == ref["path"]
+                       and decision["source_ref"].get("id") == ref["id"]
+                       for ref in event["evidence_refs"]):
+                raise ValueError("V3_SIGNED_DECISION_ORIGINAL_MISMATCH")
+        result.update(status="AUTHENTICATED_MODEL_MATERIALITY_ONLY",
+            reviewed_announcement_ids=sorted(announced),
+            candidate_binding=deepcopy(analysis["review_binding"]["candidate_binding"]),
+            input_descriptor_sha256=analysis["input_descriptor_sha256"],
+            model_context=route["model_context"], scan_sha256=review.scan_sha256,
+            scan_from=review.scan_from.isoformat(), scan_to=review.scan_to.isoformat())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        result["reason_codes"] = [str(error)]
+    return result
+
+
 def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), *,
-               closing_export=None, verified_pdf_pages=None, qualified_close=None):
+               closing_export=None, verified_pdf_pages=None, qualified_close=None,
+               materiality_binding=None):
     """Replay source-anchored public research arithmetic, never approve materiality.
 
     Unknown opening pending state/closing shares remain explicit gaps. Every
@@ -769,7 +919,7 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
     ledger = load_json_object(read(ref), "candidate public basis reconciliation")
     start = _day(analysis["valuation_date"])
     if (ledger["schema_version"] not in {"pending-candidate-basis-reconciliation-v1",
-                                           "pending-candidate-basis-reconciliation-v2-no-action"}
+                                           "pending-candidate-basis-reconciliation-v2-no-action", _CASH_ONLY_V3}
             or ledger["candidate_binding"] != analysis["review_binding"]["candidate_binding"]
             or ledger["input_descriptor_sha256"] != analysis["input_descriptor_sha256"]
             or _day(ledger["valuation_date"]) != start
@@ -1055,7 +1205,8 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                 if cash_row["ex_entitlement_in_period"]
                 and (
                     (cash_row["native_terms"] is not None
-                     and not cash_row["payment_pending_at_comparison"]
+                     and (ledger["schema_version"] == _CASH_ONLY_V3
+                          or not cash_row["payment_pending_at_comparison"])
                      and Decimal(cash_row["native_terms"]["total_gross_cash"])
                          == Decimal(closure.get("total_cny", "NaN")))
                     or (model_inclusion is not None
@@ -1065,7 +1216,8 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                             == Decimal(closure.get("total_cny", "NaN")))
                 )
                 and cash_row["cash_payment_date"] == closure.get("paid_date")
-                and _day(cash_row["cash_payment_date"]) <= end
+                and (ledger["schema_version"] == _CASH_ONLY_V3
+                     or _day(cash_row["cash_payment_date"]) <= end)
                 and Decimal(cash_row["arithmetic_cash_per_share"])
                     == Decimal(closure.get("per_share_cny", "NaN"))
                 and any(e.get("binding") == closure.get("original_binding")
@@ -1433,6 +1585,115 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                 historical_signal_eligible=False,
                 proof_timing="LATER_VERIFIED_PUBLIC_SOURCE_RECONSTRUCTION_NOT_PIT",
             )
+    if ledger["schema_version"] == _CASH_ONLY_V3:
+        # Entitlement comparison is separate from settlement and final event
+        # admission. _assess still requires authenticated materiality. This
+        # Model-materiality decisions cannot establish share-count continuity
+        # or absence of distributions, even when authenticated and impact-free.
+        unsupported = []
+        if actions:
+            unsupported.append("V3_SHARE_ACTIONS_OUTSIDE_CASH_ONLY_SCOPE")
+        publication = _cash_only_retained_window(root, analysis, windows, start, end, now, read)
+        continuity = _cash_only_native_continuity(
+            analysis, start, end, now, native_sources, read, cache)
+        cash_ids = {r["announcement_id"] for r in observed_cash}
+        signed = _cash_only_authenticated_materiality(
+            root, analysis, materiality_binding, windows, now, read)
+        if continuity["status"] != "NATIVE_PERIOD_CONTINUITY_VERIFIED" or not native_opening:
+            unsupported.append("V3_EXACT_ORDINARY_SHARE_INTERVAL_UNVERIFIED")
+        if not opening_no_pending_verified:
+            unsupported.append("V3_OPENING_PENDING_EFFECTIVE_ACTION_CLOSURE_UNVERIFIED")
+        if publication["status"] != "VERIFIED":
+            unsupported.append("V3_COMPLETE_RETAINED_WINDOW_REQUIRED")
+        replayed_announcements = {a["announcement_id"]: a
+            for w in publication["windows"] for a in w["announcements"]}
+        if replayed_announcements != announced:
+            unsupported.append("V3_REPLAYED_ANNOUNCEMENT_IDENTITY_MISMATCH")
+        if set(replayed_announcements) != cash_ids:
+            unsupported.append("V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED")
+        matched_ids = [r["matched_ledger_ids"][0] for r in observed_cash
+            if r["status"] in {"MATCHED", "ENTITLEMENT_MATCHED_PAYMENT_UNRESOLVED"}
+            and len(r.get("matched_ledger_ids", [])) == 1]
+        entitlement_closed = not (not cash_rows or len(matched_ids) != len(observed_cash)
+                or len(matched_ids) != len(set(matched_ids))
+                or set(matched_ids) != {r["id"] for r in cash_rows}
+                or any(not r["ex_entitlement_in_period"] for r in cash_rows)
+                or period_cash <= 0 or unconsumed_period_cash != 0
+                or any(r["model_inclusion"] != "EXACT_IMPLEMENTED_DISTRIBUTION_COLD_RECOMPUTED_IN_CANDIDATE"
+                       or r["price_deduction_applied"] != "0" for r in cash_rows))
+        if not entitlement_closed:
+            unsupported.append("V3_EFFECTIVE_ENTITLEMENT_AND_EXACT_MODEL_INCLUSION_REQUIRED")
+        # Settlement is outside this comparison contract even when another
+        # proof fails. Preserve those reasons exclusively in the payment lane.
+        payment_codes = {
+            "PENDING_DISTRIBUTION_PAYMENT", "SHANGHAI_CLEARING_DIVIDEND_PAYMENT_UNVERIFIED",
+            "ISSUER_DIRECT_DIVIDEND_PAYMENT_UNVERIFIED", "ISSUER_DIRECT_PAYMENT_UNVERIFIED",
+        }
+        payment_reasons = list(dict.fromkeys([
+            *[gap for gap in gaps if gap in payment_codes],
+            "ALL_APPLICABLE_PAYMENT_CHANNELS_NOT_VERIFIED"]))
+        gaps = [gap for gap in gaps if gap not in payment_codes]
+        # Replace old blanket blockers with the evaluated v3 obligation, never
+        # discard precise conflicts. A failed obligation has an explicit v3
+        # blocker; a passed one is evidenced above, not waived by schema alone.
+        discharged = {"CROSS_DATE_NATIVE_CAPITAL_AND_DISTRIBUTION_CLOSURE_NOT_SUPPORTED"}
+        if ((continuity["status"] == "NATIVE_PERIOD_CONTINUITY_VERIFIED" and native_opening)
+                or "V3_EXACT_ORDINARY_SHARE_INTERVAL_UNVERIFIED" in unsupported):
+            discharged.update({"CLOSING_SHARE_COUNT_UNVERIFIED",
+                "EXACT_COMPARISON_DATE_NATIVE_CAPITAL_ANCHOR_MISSING",
+                "NATIVE_CLOSING_SHARES_OPENING_CONTINUITY_UNVERIFIED"})
+        if (opening_no_pending_verified or "V3_OPENING_PENDING_EFFECTIVE_ACTION_CLOSURE_UNVERIFIED" in unsupported):
+            discharged.add("OPENING_PENDING_SCHEMES_AND_EFFECTIVE_ACTION_CHAIN_INCOMPLETE")
+        if ((entitlement_closed and publication["status"] == "VERIFIED"
+                and replayed_announcements == announced
+                and set(replayed_announcements) == cash_ids)
+                or any(code in unsupported for code in (
+                "V3_COMPLETE_RETAINED_WINDOW_REQUIRED", "V3_REPLAYED_ANNOUNCEMENT_IDENTITY_MISMATCH",
+                "V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED",
+                "V3_EFFECTIVE_ENTITLEMENT_AND_EXACT_MODEL_INCLUSION_REQUIRED"))):
+            discharged.add("PERIOD_DISTRIBUTION_COVERAGE_AND_MODEL_INCLUSION_UNVERIFIED")
+        remaining = [gap for gap in gaps if gap not in discharged]
+        compatible = start < end and not unsupported and not remaining
+        gaps = list(dict.fromkeys([*remaining, *unsupported]))
+        if compatible:
+            closing_value = total
+            arithmetic_complete = True
+        cross_date_facts.update(comparison_basis="EX_DIVIDEND_ENTITLEMENT",
+            ex_entitlement_coverage_complete=compatible,
+            actual_payment_verified=False, dividend_booking_eligible=False,
+            historical_signal_eligible=False,
+            proof_timing="RETROSPECTIVE_PUBLIC_SOURCE_RECONSTRUCTION_NOT_PIT")
+        if "cross_date_action_facts" in cross_date_facts:
+            cross_date_facts["cross_date_action_facts"].update(
+                schema_version="cross-date-action-facts-v3-entitlement-only",
+                comparison_basis="EX_DIVIDEND_ENTITLEMENT",
+                status="ENTITLEMENT_BASIS_VERIFIED" if compatible else "BLOCKED",
+                ex_entitlement_coverage_complete=compatible,
+                current_price_basis_compatible=compatible,
+                effective_action_continuity_proven=compatible,
+                actual_payment_verified=False, dividend_booking_eligible=False,
+                historical_signal_eligible=False,
+                reason_codes=list(dict.fromkeys(gaps)),
+                proof_timing="RETROSPECTIVE_PUBLIC_SOURCE_RECONSTRUCTION_NOT_PIT")
+        cross_date_facts["cash_only_v3_proof"] = dict(
+            schema_version="cash-only-cross-date-entitlement-v3",
+            comparison_basis="EX_DIVIDEND_ENTITLEMENT",
+            ex_entitlement_coverage_complete=compatible,
+            status="ENTITLEMENT_BASIS_VERIFIED" if compatible else "BLOCKED",
+            candidate_binding=deepcopy(analysis["review_binding"]["candidate_binding"]),
+            input_descriptor_sha256=analysis["input_descriptor_sha256"],
+            native_period_continuity=continuity,
+            authenticated_event_classification=signed,
+            retained_publication_window=publication,
+            cash_action_matching=_cross_date_action_facts(
+                ledger_binding=ref, ledger=ledger, start=start, end=end,
+                windows=publication["windows"], action_rows=action_rows,
+                cash_rows=cash_rows, cancellations=observed_cancellations,
+                cash_implementations=observed_cash),
+            payment=dict(status="MISSING", actual_payment_verified=False,
+                         reason_codes=payment_reasons),
+            unsupported_proofs=unsupported,
+            current_price_basis_compatible=compatible, formal_eligibility=False, action="no_order")
     return dict(status="RECONCILED" if compatible else "PARTIAL", arithmetic_status="RECONCILED" if arithmetic_complete else "PARTIAL",
         scope="SOURCE_BOUND_PUBLIC_RESEARCH_ARITHMETIC_NOT_FIELD_OR_MATERIALITY_APPROVAL", action="no_order",
         opening_shares=str(opening_value), calculated_closing_shares=str(total),
@@ -1445,7 +1706,7 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             period_cash > 0 and unconsumed_period_cash == 0
             and all(row["status"] == "MATCHED" for row in observed_cash)
         ),
-        period_cash_coverage_complete=compatible,
+        period_cash_coverage_complete=compatible if ledger["schema_version"] != _CASH_ONLY_V3 else False,
         native_basis_semantics_verified=compatible,
         native_source_consumption=native_fields,
         covered_cash_implementations=observed_cash,
@@ -2431,15 +2692,24 @@ def _assess(analysis, valuation, quote, quote_result, windows, scans, reconcilia
         analysis["source_bindings"], valuation_ordinary_shares=str(shares),
         current_ordinary_shares=reconciliation["closing_shares"] if basis_pass else None,
         currency=currency, share_basis="ordinary_share_unadjusted", reconciliation=reconciliation))
-    distribution_pass = basis_pass and reconciliation.get("period_cash_coverage_complete") is True
+    entitlement_comparison = (reconciliation or {}).get("comparison_basis") == "EX_DIVIDEND_ENTITLEMENT"
+    distribution_pass = basis_pass and reconciliation.get(
+        "ex_entitlement_coverage_complete" if entitlement_comparison else "period_cash_coverage_complete") is True
     checks.append(_check("distributions", "PASS" if distribution_pass else "BLOCKED",
         [] if distribution_pass else list(dict.fromkeys(["PERIOD_DISTRIBUTIONS_AND_MODEL_INCLUSION_NOT_RECONCILED", *basis_reasons])),
-        "估值已包含条件分配路径；须核验期间实际除息、支付及其是否已内含，不能把预测分红再加回，也不能仅凭本期无公告认定无分配。",
+        ("除息权益研究比较已核验生效权益及模型精确消费；不证明任何渠道实付，不授予股息入账。"
+         if entitlement_comparison else
+         "估值已包含条件分配路径；须核验期间实际除息、支付及其是否已内含，不能把预测分红再加回，也不能仅凭本期无公告认定无分配。"),
         analysis["source_bindings"], period_from=start.isoformat(), period_to=end.isoformat() if end else None,
         actual_cash_per_share=reconciliation["period_cash_per_share"]
-            if distribution_pass else None,
+            if distribution_pass and not entitlement_comparison else None,
+        **(dict(comparison_basis="EX_DIVIDEND_ENTITLEMENT", actual_payment_verified=False,
+                dividend_booking_eligible=False,
+                entitlement_cash_per_share=reconciliation["period_cash_per_share"] if distribution_pass else None)
+           if entitlement_comparison else {}),
         known_listed_period_cash_per_share=reconciliation["period_cash_per_share"] if reconciliation else None,
-        inclusion_status="SOURCE_RECONCILED_NO_UNCONSUMED_PERIOD_CASH" if distribution_pass else "NOT_RECONCILED",
+        inclusion_status=("EX_ENTITLEMENT_RECONCILED_NO_SECOND_DEDUCTION" if entitlement_comparison
+                          else "SOURCE_RECONCILED_NO_UNCONSUMED_PERIOD_CASH") if distribution_pass else "NOT_RECONCILED",
         adjustment_applied=False, reconciliation=reconciliation))
     checks.append(_check("material_events", "PASS" if event_pass else "BLOCKED",
         list(dict.fromkeys([*reasons, *validity.blockers])),
@@ -2576,6 +2846,7 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
         source_windows, _ = _event_windows(root, analysis,
             config.get("source_observation_bindings", []), now, read)
         reconciliation, reconciliation_error = None, None
+        reconciliation_materiality_binding = None
         reconciliation_pages = {}
         if config.get("reconciliation_binding") is not None:
             try:
@@ -2592,6 +2863,20 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             materiality_route = dict(status="EXISTING_MATERIALITY_REPLAY_REJECTED",
                 review_binding=deepcopy(config.get("materiality_review_binding")), reason=str(error))
+        if ((reconciliation or {}).get("comparison_basis") == "EX_DIVIDEND_ENTITLEMENT"
+                and materiality is not None
+                and (materiality_route or {}).get("status") == "EXISTING_AUTHENTICATED_MATERIALITY_REPLAYED"):
+            try:
+                # A second v3-only pass consumes the same authenticated packet;
+                # the consumer re-verifies it rather than trusting a route flag.
+                reconciliation = _reconcile(root, analysis, config["reconciliation_binding"],
+                    quote.quote_date, windows, now, read, source_windows, closing_export=closing_export,
+                    verified_pdf_pages=reconciliation_pages,
+                    qualified_close=quote.current_price if result["quote"]["status"] == "QUALIFIED" else None,
+                    materiality_binding=config["materiality_review_binding"])
+                reconciliation_materiality_binding = config["materiality_review_binding"]
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as error:
+                reconciliation_error = "RECONCILIATION_REPLAY_FAILED: " + str(error)
         checks, validity, bridge, ready = _assess(analysis, valuation, quote, result["quote"], windows, scans,
             reconciliation, materiality, materiality_route)
         if closing_export is not None:
@@ -2750,7 +3035,8 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
         if reconciliation is not None:
             again = _reconcile(root, analysis, config["reconciliation_binding"], quote.quote_date, windows, now, read, source_windows, closing_export=closing_export,
                     verified_pdf_pages=reconciliation_pages,
-                    qualified_close=quote.current_price if result["quote"]["status"] == "QUALIFIED" else None)
+                    qualified_close=quote.current_price if result["quote"]["status"] == "QUALIFIED" else None,
+                    materiality_binding=reconciliation_materiality_binding)
             if again != reconciliation:
                 raise ValueError("RECONCILIATION_CHANGED_DURING_ALIGNMENT")
         if source_windows:

@@ -380,6 +380,26 @@ function CandidateAlignment({ review }: { review: Review }) {
 
 const alignmentBlockerLabels = new Map([
   [
+    "V3_EXACT_ORDINARY_SHARE_INTERVAL_UNVERIFIED",
+    "现有股本原件未覆盖估值日至报价日的完整连续区间。",
+  ],
+  [
+    "V3_OPENING_PENDING_EFFECTIVE_ACTION_CLOSURE_UNVERIFIED",
+    "估值日已公告但尚未生效的股本或分配事项尚未核清。",
+  ],
+  [
+    "V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED",
+    "期间存在非现金分红公告，其股本影响尚未通过原件逐项核验；材料性意见不能代替股数事实。",
+  ],
+  [
+    "V3_COMPLETE_RETAINED_WINDOW_REQUIRED",
+    "尚缺完整、可重放的期间公告原件窗口。",
+  ],
+  [
+    "V3_EFFECTIVE_ENTITLEMENT_AND_EXACT_MODEL_INCLUSION_REQUIRED",
+    "已生效除息与本次估值中的分红包含关系尚未逐笔对应。",
+  ],
+  [
     "SHANGHAI_CLEARING_DIVIDEND_PAYMENT_UNVERIFIED",
     "缺少中国结算上海分公司实际划付的凭证。",
   ],
@@ -530,7 +550,9 @@ export function CandidateAlignmentPanel({
         {text(quote?.latest_completed_session)}。
       </p>
       <p>
-        报价合格不代表经济口径已对齐。本页不计算当前折价、安全边际或买卖结论，不改变原估值日期。
+        {researchComparison
+          ? "当前比较沿用已核验的估值、股本和分配口径；仍不是正式买卖资格，不确认分红到账。"
+          : "报价合格不代表经济口径已对齐。本页不计算当前折价、安全边际或买卖结论，不改变原估值日期。"}
       </p>
       <p>{text(quote?.explanation, "未提供报价说明。")}</p>
 
@@ -1322,6 +1344,24 @@ function CheckReconciliation({
           )}
         </section>
       )}
+      {ledger.comparison_basis === "EX_DIVIDEND_ENTITLEMENT" &&
+        object(ledger.cash_only_v3_proof) &&
+        ledger.cash_only_v3_proof.schema_version ===
+          "cash-only-cross-date-entitlement-v3" &&
+        ledger.cash_only_v3_proof.action === "no_order" && (
+          <section aria-label="除息权益与实际到账分开核验">
+            <h6>比价口径：除息权益</h6>
+            <p>
+              {ledger.cash_only_v3_proof.status === "ENTITLEMENT_BASIS_VERIFIED"
+                ? "除息权益与模型内含已核验；当前比较仍须通过股本、事件和模型检查。"
+                : "除息权益链仍待核验，不能据此进行当前比较。"}
+            </p>
+            <p>
+              实际到账未核验；本项不确认付款、不计入已收股息，也不授予操作资格。
+              已计入模型的分红不重复扣减。
+            </p>
+          </section>
+        )}
       <h6>已列公告分配条款</h6>
       {object(ledger.opening_parent_dividend_payable) &&
         object(

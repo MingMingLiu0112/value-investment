@@ -22,6 +22,481 @@ def write(root, name, value):
     return dict(path=name, sha256=sha256_file(path))
 
 
+@pytest.mark.parametrize("damage", [None, "opening", "year", "after_period", "conflict",
+                                    "issuer", "future", "hash", "quantity", "unit",
+                                    "class", "catalog_issuer", "catalog_hash", "catalog_path",
+                                    "conflicting_anchor", "fraction", "nonfinite"])
+def test_cash_v3_native_period_is_retrospective_not_pit(tmp_path, monkeypatch, damage):
+    """TEST_ONLY native layout; only PDF text extraction is substituted."""
+    from pypdf import PdfWriter
+    from test_sse_capital_checkpoint_v1 import sample
+    from value_investment_agent.infrastructure.filings import pdf_text
+
+    pages, _, _ = sample()
+    if damage == "conflict":
+        pages["42"] = pages["42"].replace("二、股东情况",
+            "报告期内，公司股份总数及股本结构发生变化。二、股东情况")
+    if damage == "issuer":
+        pages = {k: v.replace("600888", "600889") for k, v in pages.items()}
+    path = tmp_path / "h1.pdf"
+    writer = PdfWriter()
+    for _ in range(42):
+        writer.add_blank_page(width=100, height=100)
+    with path.open("wb") as stream:
+        writer.write(stream)
+    ref = dict(path="h1.pdf", sha256=sha256_file(path))
+    monkeypatch.setattr(pdf_text, "extract_pages",
+                        lambda path: [pages.get(str(i), "") for i in range(1, 43)])
+    opening = write(tmp_path, "opening.json", {"TEST_ONLY": "cold consumed ordinary shares"})
+    analysis = dict(symbol="600888", consumed_operating_inputs=dict(ordinary_shares="6325360667"),
+        source_bindings=[opening], source_catalog=[dict(id="cninfo:122", sha256=opening["sha256"],
+            local_path=opening["path"], kind="official_issuer_filing",
+            issuer_identity=dict(security_code="600888"),
+            location="https://static.cninfo.com.cn/finalpage/2026-03-27/122.PDF")],
+        official_fact_anchors=[dict(source_id="cninfo:122", field="ordinary_shares", unit="shares",
+            period_end="2025-12-31", source_value="6325360667")])
+    if damage == "opening":
+        analysis["official_fact_anchors"] = []
+    if damage in {"quantity", "unit", "class"}:
+        field, value = {"quantity": ("source_value", "6325360668"),
+                        "unit": ("unit", "CNY"), "class": ("field", "issued_shares")}[damage]
+        analysis["official_fact_anchors"][0][field] = value
+    if damage == "conflicting_anchor":
+        analysis["official_fact_anchors"].append(dict(analysis["official_fact_anchors"][0],
+                                                     source_value="6325360668"))
+    if damage == "catalog_issuer":
+        analysis["source_catalog"][0]["issuer_identity"]["security_code"] = "600889"
+    if damage == "catalog_hash":
+        analysis["source_catalog"][0]["sha256"] = "f" * 64
+    if damage == "catalog_path":
+        analysis["source_catalog"][0]["local_path"] = "another-original.json"
+    if damage in {"fraction", "nonfinite"}:
+        value = "100.5" if damage == "fraction" else "NaN"
+        analysis["consumed_operating_inputs"]["ordinary_shares"] = value
+        analysis["official_fact_anchors"][0]["source_value"] = value
+    if damage == "hash":
+        ref["sha256"] = "0" * 64
+    available = "2026-12-05T00:00:00+00:00" if damage == "future" else "2026-08-28T00:00:00+00:00"
+    sources = {(ref["path"], ref["sha256"],
+        "https://static.cninfo.com.cn/finalpage/2026-08-27/123.PDF"): available}
+    result = service._cash_only_native_continuity(analysis,
+        date(2024, 12, 31) if damage == "year" else date(2025, 12, 31),
+        date(2026, 7, 1) if damage == "after_period" else date(2026, 6, 30),
+        datetime(2026, 12, 4, tzinfo=timezone.utc), sources,
+        lambda binding: _bound(tmp_path, binding), {})
+    assert (result["status"] == "NATIVE_PERIOD_CONTINUITY_VERIFIED") is (damage is None)
+    assert result["historical_availability_proven"] is False
+    assert result["current_price_basis_compatible"] is False
+    assert result["formal_eligibility"] is False and result["action"] == "no_order"
+    if damage is None:
+        assert result["proofs"][0]["evidence_binding"] == ref
+        assert result["proofs"][0]["period_end"] == "2026-06-30"
+        assert result["proofs"][0]["ordinary_shares"] == "6325360667"
+
+
+@pytest.mark.parametrize("damage", [None, "hash", "symbol", "gap", "flags_only"])
+def test_cash_v3_replays_retained_window_without_proof_booleans(tmp_path, monkeypatch, damage):
+    from test_retained_event_coverage import archive
+
+    observation = archive(tmp_path, monkeypatch)
+    ref = write(tmp_path, "observation.json", observation)
+    if damage == "hash":
+        ref["sha256"] = "0" * 64
+    windows = [dict(observation_binding=ref)]
+    if damage == "flags_only":
+        windows = [dict(source_integrity_verified=True, full_calendar_window_elapsed=True,
+                        coverage_status="COMPLETE", announcements=[])]
+    result = service._cash_only_retained_window(tmp_path,
+        dict(symbol="600888" if damage == "symbol" else "600519"), windows,
+        date(2020, 1, 1), date(2020, 1, 3) if damage == "gap" else date(2020, 1, 2),
+        datetime.now(timezone.utc), lambda binding: _bound(tmp_path, binding))
+    assert (result["status"] == "VERIFIED") is (damage is None)
+    if damage is None:
+        assert result["windows"][0]["observation_binding"] == ref
+        assert "NOT_EFFECTIVE_ACTION" in result["scope"]
+
+
+def test_cash_v3_exposes_components_but_ignores_ledger_self_attestation(reconciliation):
+    case = reconciliation
+    case["ledger"].update(schema_version=service._CASH_ONLY_V3,
+        payment_verified=True, issuer_direct_paid=True, clearing_paid=True,
+        unchanged_report_period=True, all_announcements_no_effect=True)
+    result = reconcile(case)
+    proof = result["cash_only_v3_proof"]
+    assert proof["candidate_binding"] == case["analysis"]["review_binding"]["candidate_binding"]
+    assert proof["input_descriptor_sha256"] == case["analysis"]["input_descriptor_sha256"]
+    assert proof["native_period_continuity"]["status"] == "UNVERIFIED"
+    assert proof["retained_publication_window"]["status"] == "UNVERIFIED"
+    assert proof["payment"]["status"] == "MISSING"
+    assert proof["status"] == "BLOCKED"
+    assert result["current_price_basis_compatible"] is False
+    assert result["period_cash_coverage_complete"] is False
+    assert result["formal_eligibility"] is False and result["action"] == "no_order"
+
+
+@pytest.fixture
+def entitlement_v3_case(tmp_path, monkeypatch, request):
+    """TEST_ONLY transport/PDF text and predecessor facts; real native proofs,
+    distribution calculation/replay, archive verification and reconciliation.
+    No proof status, continuity result or model-inclusion result is stubbed.
+    """
+    from pypdf import PdfWriter
+    from test_sse_capital_checkpoint_v1 import sample
+    from test_parent_owner_distribution_alignment_v2 import aligned_case, NOW, bound
+    from value_investment_agent.application.research import parent_owner_distribution_successor_v2 as successor
+    from value_investment_agent.application.research.parent_owner_distribution_alignment_v2 import _implemented_distribution
+    from value_investment_agent.application.product import daily_event_observation as events
+    from value_investment_agent.infrastructure.filings import pdf_text
+    from value_investment_agent import disclosures
+    from hashlib import sha256
+
+    variant = request.node.callspec.params.get("damage")
+    signed_variant = isinstance(variant, str) and variant.startswith("signed")
+    signed_later_window = signed_variant and variant != "signed_cash_only"
+    comparison_date = date(2026, 11, 17) if signed_later_window else date(2026, 6, 5)
+    paid_date = "2026-06-08" if variant in {"future_ex", "future_payment", "future_payment_blocked"} else "2026-06-05"
+    ex_date = "2026-06-06" if variant == "future_ex" else "2026-06-05"
+    # Bind the synthetic predecessor's actual source bytes before compilation;
+    # the native materiality source verifier remains enabled, not monkeypatched.
+    import test_parent_remaining_year_successor as predecessor_fixture
+    original_sample = predecessor_fixture.sample
+    def bound_sample(patch):
+        value = original_sample(patch)
+        for source in [*value["owner_sources"], *value["operating_sources"]]:
+            path = tmp_path / source["path"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"TEST_ONLY predecessor fact input")
+            source["sha256"] = sha256_file(path)
+        for source in value["source_descriptors"]:
+            source["sha256"] = sha256_file(tmp_path / source["local_path"])
+        return value
+    monkeypatch.setattr(predecessor_fixture, "sample", bound_sample)
+    root, _, old_spec_ref, _, _ = aligned_case.__wrapped__(tmp_path, monkeypatch)
+    pages, _, _ = sample("600887")
+    opening_text = ("证券代码：600887 TEST_ONLY。2025年12月31日股份总数10股。"
+                    "2025年12月31日无尚未实施的股本变动及利润分配方案。")
+    cash_text = ("证券代码：600887 公告编号：2026-001 TEST_ONLY 权益分派实施公告\n"
+        "差异化分红送转：否 A股每股现金红利0.90元（含税）\n"
+        "（三）分配方案：本次利润分配以方案实施前的公司总股本10股为基数，"
+        "每股派发现金红利0.90元（含税），共计派发现金红利9.00元（含税）。\n"
+        "三、相关日期\n股权登记日：2026年06月04日\n除息日：2026年06月05日\n"
+        "现金红利发放日：2026年06月05日\n董事会2026年6月1日")
+    cash_text = cash_text.replace("除息日：2026年06月05日", "除息日：" + date.fromisoformat(ex_date).strftime("%Y年%m月%d日"))
+    cash_text = cash_text.replace("现金红利发放日：2026年06月05日", "现金红利发放日：" + date.fromisoformat(paid_date).strftime("%Y年%m月%d日"))
+    if variant == "mixed_payment_blocked":
+        cash_text = cash_text.replace("董事会2026年6月1日",
+            "委托中国结算上海分公司通过其资金清算系统。自行发放对象的红利由公司自行发放。\n董事会2026年6月1日")
+    text_by_hash = {}
+    def pdf(name, texts):
+        path = root / ("runtime/" + name + ".pdf")
+        writer = PdfWriter()
+        for _ in texts:
+            writer.add_blank_page(width=100, height=100)
+        writer.add_metadata({"/Title": "TEST_ONLY " + name})
+        with path.open("wb") as stream:
+            writer.write(stream)
+        ref = dict(path=path.relative_to(root).as_posix(), sha256=sha256_file(path))
+        text_by_hash[ref["sha256"]] = texts
+        return ref
+    opening = pdf("v3-opening", [opening_text])
+    h1 = pdf("v3-h1", [pages.get(str(i), "") for i in range(1, 43)])
+    cash_ref = pdf("v3-cash", [cash_text])
+    noncash_text = pages["1"] if signed_variant else "证券代码：600887 TEST_ONLY董事会公告。董事会2026年6月1日。"
+    noncash_ref = h1 if signed_variant else pdf("v3-board", [noncash_text])
+    noncash_date = "2026-08-27" if signed_variant else "2026-06-01"
+    noncash_url = f"https://static.cninfo.com.cn/finalpage/{noncash_date}/457.PDF"
+    monkeypatch.setattr(pdf_text, "extract_pages", lambda path: text_by_hash[sha256_file(path)])
+    spec = json.loads((root / old_spec_ref["path"]).read_text(encoding="utf-8"))
+    implementation = bound(root, "runtime/v3-model-cash.json", {"distributions": [dict(
+        cash_per_share="0.90", cash_amount="0.90", cash_payment_date=paid_date,
+        evidence=[dict(binding=cash_ref)])]})
+    spec["distribution_evidence"] = dict(original=cash_ref, reconciliation=implementation)
+    spec["distribution"]["paid_date"] = paid_date
+    spec_ref = bound(root, "runtime/v3-model-spec.json", spec)
+    receipt = successor.build_parent_owner_distribution_successor(root=root, spec_binding=spec_ref,
+        output_dir=root / "runtime/v3-model", now=NOW)["receipt_binding"]
+    cold = successor.replay_parent_owner_distribution_successor(root=root, receipt_binding=receipt, now=NOW)
+    receipt_raw = json.loads((root / receipt["path"]).read_text(encoding="utf-8"))
+    closure = _implemented_distribution(cold, spec, receipt_raw, root)
+    cash_url = "https://static.cninfo.com.cn/finalpage/2026-06-01/456.PDF"
+    def request(parameters, *, raw_response_sink):
+        rows = [dict(secCode="600887", orgId="TEST_ONLY_org", announcementId="456",
+            announcementTitle="TEST_ONLY 权益分派实施公告",
+            adjunctUrl="finalpage/2026-06-01/456.PDF", announcementTime=1780243200000)]
+        if variant == "noncash" or signed_later_window:
+            rows.append(dict(rows[0], announcementId="457",
+                announcementTitle="TEST_ONLY半年度报告" if signed_variant else "TEST_ONLY董事会公告",
+                adjunctUrl=f"finalpage/{noncash_date}/457.PDF",
+                announcementTime=int(datetime.fromisoformat(noncash_date + "T00:00:00+08:00").timestamp() * 1000)))
+        if parameters["seDate"]:
+            lo, hi = parameters["seDate"].split("~")
+            rows = [row for row in rows if lo <= row["adjunctUrl"].split("/")[1] <= hi]
+        payload = dict(totalAnnouncement=len(rows), announcements=rows, hasMore=False)
+        body = json.dumps(payload).encode()
+        raw_response_sink(body, dict(url=disclosures.SEARCH_URL, method="POST", request=parameters,
+            page=int(parameters["pageNum"]), acquired_at=datetime.now(timezone.utc).isoformat(),
+            sha256=sha256(body).hexdigest(), size_bytes=len(body)))
+        return payload
+    monkeypatch.setattr(disclosures, "_request_json", request)
+    def download(url, path):
+        assert url in {cash_url, noncash_url}
+        source = cash_ref if url == cash_url else noncash_ref
+        path.write_bytes((root / source["path"]).read_bytes())
+        return sha256_file(path)
+    monkeypatch.setattr(events, "download_disclosure_pdf", download)
+    observation = events.collect_daily_event_observation(root=root, symbol="600887",
+        issuer_name="TEST_ONLY", start=date(2025, 12, 31), end=comparison_date,
+        output_dir=root / "runtime/v3-events", retain_raw_index=True)
+    observation_ref = write(root, "runtime/v3-observation.json", observation)
+    now = datetime.now(timezone.utc)
+    acquired = now.isoformat()
+    def catalog(ref, identity, published):
+        return dict(id="cninfo:" + identity, local_path=ref["path"], sha256=ref["sha256"],
+            kind="official_issuer_filing", issuer_identity=dict(security_code="600887"),
+            location=f"https://static.cninfo.com.cn/finalpage/{published}/{identity}.PDF",
+            source_available_at=acquired)
+    sources = [catalog(opening, "123", "2026-03-27"), catalog(h1, "124", "2026-08-27"),
+               catalog(cash_ref, "456", "2026-06-01")]
+    analysis = dict(symbol="600887", valuation_date="2025-12-31", research_as_of="2026-11-18",
+        valuation=cold["valuation"], joint_capital_review=dict(economic_path=dict(currency="CNY")),
+        input_descriptor_sha256=cold["input_descriptor_sha256"],
+        review_binding=dict(candidate_binding=receipt),
+        consumed_operating_inputs=dict(ordinary_shares="10"),
+        source_bindings=[opening, h1, cash_ref], source_catalog=sources,
+        official_fact_anchors=[dict(source_id="cninfo:123", field="ordinary_shares", unit="shares",
+            period_end="2025-12-31", source_value="10")],
+        consumed_implemented_distributions=[closure])
+    def anchor(ref, source, text):
+        return dict(binding=ref, source_url=source["location"], available_at=acquired,
+                    physical_page=1, excerpt=text)
+    first = anchor(opening, sources[0], opening_text)
+    cash_anchor = anchor(cash_ref, sources[2], cash_text)
+    ledger = dict(schema_version=service._CASH_ONLY_V3,
+        candidate_binding=receipt, input_descriptor_sha256=analysis["input_descriptor_sha256"],
+        valuation_date="2025-12-31", comparison_date=comparison_date.isoformat(), currency="CNY",
+        share_basis="ordinary_share_unadjusted", opening_shares=dict(value="10", as_of="2025-12-31", evidence=[first]),
+        share_actions=[], distributions=[dict(id="cash", record_date="2026-06-04", ex_date=ex_date,
+            cash_payment_date=paid_date, cash_amount="0.90", cash_per_share="0.90", per_shares="1",
+            amount_basis="implemented_gross_entitlement", evidence=[cash_anchor])],
+        opening_pending_actions=dict(as_of="2025-12-31", pending_action_ids=[], rationale="TEST_ONLY", evidence=[first]),
+        reviewed_documents=[dict(announcement_id="456", disposition="CASH_DISTRIBUTION", rationale="TEST_ONLY", evidence=[cash_anchor])])
+    if variant == "noncash" or signed_later_window:
+        noncash_source = catalog(noncash_ref, "457", noncash_date)
+        sources.append(noncash_source)
+        ledger["reviewed_documents"].append(dict(announcement_id="457",
+            disposition="NO_CAPITAL_OR_DISTRIBUTION_EFFECT", rationale="TEST_ONLY untrusted label",
+            evidence=[anchor(noncash_ref, noncash_source, noncash_text)]))
+    materiality = None
+    if signed_variant:
+        from value_investment_agent.application.product.research_materiality_reviews import (
+            build_parent_owner_distribution_materiality_envelope, prepare_materiality_review_handoff,
+            consume_materiality_review_response)
+        from value_investment_agent.valuation_models.direct_owner_cash_v2 import MODEL_ID
+        from value_investment_agent.infrastructure.evidence import trust_root_registry
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        envelope = build_parent_owner_distribution_materiality_envelope(root=root,
+            receipt_path=root / receipt["path"], receipt_sha256=receipt["sha256"],
+            model_validity_input=dict(model_id=MODEL_ID, valid_from="2025-12-31", events=[], blockers=[]),
+            output_path=root / "runtime/v3-review-envelope.json", now=now)
+        analysis["review_binding"]["package_binding"] = envelope
+        handoff = prepare_materiality_review_handoff(root=root, package_path=root / envelope["path"],
+            package_sha256=envelope["sha256"], scan_path=root / observation["scan_binding"]["path"],
+            scan_sha256=observation["scan_binding"]["sha256"], now=now)
+        reviewer = "TEST_ONLY_v3_reviewer"
+        reviewed_at = datetime.now(timezone.utc)
+        response = deepcopy(handoff["unsigned_response"])
+        response.update(reviewer_id=reviewer, reviewed_at=reviewed_at.isoformat())
+        response["event_materiality"].update(review_id="TEST_ONLY_v3_review", reviewer_id=reviewer,
+            reviewed_at=reviewed_at.isoformat(), review_as_of=reviewed_at.date().isoformat())
+        for item in response["event_materiality"]["decisions"]:
+            item.update(event_decision_id="TEST_ONLY_" + item["announcement_id"],
+                human_decision="MATERIAL_ALREADY_INCORPORATED" if item["announcement_id"] == "456" else "NOT_MATERIAL",
+                requires_recalculation=False, requires_model_stale=False, requires_followup=False,
+                reviewer_id=reviewer, reviewed_at=reviewed_at.isoformat(), review_notes=["TEST_ONLY explicit impact review"])
+            if item["announcement_id"] == "457":
+                if variant == "signed_affected":
+                    item["affected_fact_fields"] = ["ordinary_shares"]
+                if variant == "signed_missing":
+                    item.pop("affected_artifacts")
+                if variant == "signed_followup":
+                    item.update(human_decision="MATERIAL_RISK_MONITOR", requires_followup=True)
+        key = Ed25519PrivateKey.generate()
+        trust = dict(schema_version="research-review-transport-trust-root-v1", reviewer_id=reviewer,
+            public_key=key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(),
+            scopes=["human_event_materiality"], symbols=["600887"],
+            valid_from=(reviewed_at - timedelta(days=1)).isoformat(),
+            valid_until=(reviewed_at + timedelta(days=1)).isoformat())
+        handoff_ref = write(root, "runtime/v3-handoff.json", handoff)
+        registry, args = _inputs(dict(root=root, key=key, trust=trust, response=response,
+            handoff_path=root / handoff_ref["path"], handoff_hash=handoff_ref["sha256"]))
+        monkeypatch.setattr(trust_root_registry, "_TEST_REGISTRY_PATH", registry)
+        imported = consume_materiality_review_response(**args)
+        materiality = imported["review_packet_binding"]
+        if variant == "signed_hash":
+            materiality = dict(materiality, sha256="0" * 64)
+        if variant == "signed_no_review":
+            materiality = None
+        now = datetime.now(timezone.utc)
+    return dict(root=root, analysis=analysis, ledger=ledger, observation=observation_ref, now=now,
+                comparison_date=comparison_date, materiality=materiality)
+
+
+@pytest.mark.parametrize("damage", [None, "no_model", "no_opening", "no_h1", "window_hash",
+                                    "candidate", "descriptor", "duplicate", "unresolved",
+                                    "noncash", "future_ex", "future_payment", "signed",
+                                    "signed_affected", "signed_missing", "signed_followup",
+                                    "signed_hash", "signed_no_review", "signed_wrong_candidate",
+                                    "signed_wrong_descriptor", "future_payment_blocked", "mixed_payment_blocked"])
+def test_v3_entitlement_positive_and_independent_failures(entitlement_v3_case, damage):
+    case = entitlement_v3_case
+    if damage == "no_model":
+        case["analysis"]["consumed_implemented_distributions"] = []
+    elif damage == "no_opening":
+        case["ledger"]["opening_pending_actions"] = None
+    elif damage in {"no_h1", "future_payment_blocked", "mixed_payment_blocked"}:
+        case["analysis"]["source_catalog"] = [s for s in case["analysis"]["source_catalog"] if s["id"] != "cninfo:124"]
+    elif damage == "window_hash":
+        case["observation"]["sha256"] = "0" * 64
+    elif damage == "candidate":
+        case["ledger"]["candidate_binding"] = dict(path="wrong", sha256="0" * 64)
+    elif damage == "descriptor":
+        case["ledger"]["input_descriptor_sha256"] = "f" * 64
+    elif damage == "duplicate":
+        case["ledger"]["distributions"].append(dict(case["ledger"]["distributions"][0], id="alias"))
+    elif damage == "unresolved":
+        case["ledger"]["reviewed_documents"][0]["disposition"] = "UNRESOLVED"
+    elif damage == "signed_wrong_candidate":
+        wrong = dict(path="runtime/another-candidate.json", sha256="a" * 64)
+        case["analysis"]["review_binding"]["candidate_binding"] = wrong
+        case["ledger"]["candidate_binding"] = wrong
+    elif damage == "signed_wrong_descriptor":
+        case["analysis"]["input_descriptor_sha256"] = "a" * 64
+        case["ledger"]["input_descriptor_sha256"] = "a" * 64
+    def run():
+        read = lambda ref: _bound(case["root"], ref)
+        windows, _ = service._event_windows(case["root"], case["analysis"], [case["observation"]], case["now"], read)
+        ref = write(case["root"], "runtime/v3-ledger.json", case["ledger"])
+        return service._reconcile(case["root"], case["analysis"], ref, case["comparison_date"], windows,
+            case["now"], read, materiality_binding=case["materiality"])
+    if damage in {"candidate", "descriptor", "duplicate", "window_hash", "future_ex"}:
+        with pytest.raises(ValueError):
+            run()
+        return
+    result = run()
+    expected = damage in {None, "future_payment"}
+    assert result["current_price_basis_compatible"] is expected, json.dumps(dict(
+        reasons=result["reason_codes"], signed=result["cash_only_v3_proof"]["authenticated_event_classification"]), ensure_ascii=False)
+    assert result["comparison_basis"] == "EX_DIVIDEND_ENTITLEMENT"
+    assert result["period_cash_coverage_complete"] is False
+    assert result["ex_entitlement_coverage_complete"] is expected
+    assert result["cross_date_action_facts"]["comparison_basis"] == "EX_DIVIDEND_ENTITLEMENT"
+    assert result["cross_date_action_facts"]["actual_payment_verified"] is False
+    assert result["actual_payment_verified"] is False
+    assert result["dividend_booking_eligible"] is False
+    assert result["historical_signal_eligible"] is False
+    assert result["formal_eligibility"] is False and result["action"] == "no_order"
+    payment_codes = {"PENDING_DISTRIBUTION_PAYMENT", "SHANGHAI_CLEARING_DIVIDEND_PAYMENT_UNVERIFIED",
+                     "ISSUER_DIRECT_DIVIDEND_PAYMENT_UNVERIFIED", "ISSUER_DIRECT_PAYMENT_UNVERIFIED"}
+    assert not payment_codes.intersection(result["reason_codes"])
+    if damage == "future_payment_blocked":
+        assert "PENDING_DISTRIBUTION_PAYMENT" in result["cash_only_v3_proof"]["payment"]["reason_codes"]
+    if damage == "mixed_payment_blocked":
+        assert {"SHANGHAI_CLEARING_DIVIDEND_PAYMENT_UNVERIFIED", "ISSUER_DIRECT_DIVIDEND_PAYMENT_UNVERIFIED"}.issubset(
+            result["cash_only_v3_proof"]["payment"]["reason_codes"])
+    if damage == "signed":
+        proof = result["cash_only_v3_proof"]
+        assert proof["native_period_continuity"]["status"] == "UNVERIFIED"
+        assert "reviewed_through" not in proof["native_period_continuity"]
+        assert proof["authenticated_event_classification"]["status"] == "AUTHENTICATED_MODEL_MATERIALITY_ONLY"
+        assert "V3_EXACT_ORDINARY_SHARE_INTERVAL_UNVERIFIED" in result["reason_codes"]
+        assert "V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED" in result["reason_codes"]
+    if damage is None:
+        assert result["closing_shares"] == "10"
+        assert result["period_cash_per_share"] == "0.90"
+        assert result["unconsumed_period_cash_per_share"] == "0.00"
+        assert result["distributions"][0]["price_deduction_applied"] == "0"
+        read = lambda ref: _bound(case["root"], ref)
+        windows, scans = service._event_windows(case["root"], case["analysis"],
+            [case["observation"]], case["now"], read)
+        quote = QuoteSnapshot("600887", date(2026, 6, 5), Decimal("15"), "verified_close",
+                              [dict(id="TEST_ONLY_quote", sha256="b" * 64)])
+        quote_result = dict(status="QUALIFIED", reason_codes=[], explanation="TEST_ONLY",
+                            bundle_binding=None, native_status="TEST_ONLY")
+        checks, validity, _, ready = service._assess(case["analysis"],
+            ValuationResultCodec().from_payload(case["analysis"]["valuation"]),
+            quote, quote_result, windows, scans, result)
+        by_id = {c["id"]: c for c in checks}
+        assert by_id["capital_structure"]["status"] == "PASS"
+        assert by_id["distributions"]["status"] == "PASS"
+        assert by_id["distributions"]["details"]["actual_cash_per_share"] is None
+        assert by_id["distributions"]["details"]["entitlement_cash_per_share"] == "0.90"
+        assert by_id["material_events"]["status"] == "BLOCKED"
+        assert "EXACT_CANDIDATE_MATERIALITY_REVIEW_NOT_BOUND" in by_id["material_events"]["reason_codes"]
+        assert not ready and validity.status != "VALID"
+
+
+@pytest.mark.parametrize("damage", ["signed_cash_only"])
+def test_signed_cash_only_full_checks_expose_latest_quote_contract(entitlement_v3_case, damage):
+    """Real TEST_ONLY signature, native sources, quote parsing and final replay.
+
+    This is deliberately not a fabricated READY: a retrospective H1 proof
+    cannot make its historical close the latest close at the later read time.
+    """
+    import base64
+    from hashlib import sha256
+    from test_quote_sessions import sse_evidence, document
+
+    case = entitlement_v3_case
+    root, analysis, now = case["root"], case["analysis"], case["now"]
+    read = lambda ref: _bound(root, ref)
+    windows, scans = service._event_windows(root, analysis, [case["observation"]], now, read)
+    ledger_ref = write(root, "runtime/v3-signed-cash-ledger.json", case["ledger"])
+    result = service._reconcile(root, analysis, ledger_ref, case["comparison_date"], windows, now, read,
+                                materiality_binding=case["materiality"])
+    assert result["current_price_basis_compatible"] is True
+    review, route = service._materiality(root, analysis, case["materiality"], windows, scans, now, read)
+    assert route["status"] == "EXISTING_AUTHENTICATED_MATERIALITY_REPLAYED"
+    assert len(review.decisions) == 1
+
+    raw = sse_evidence(price=15, day=case["comparison_date"].isoformat())
+    documents, references = {}, {}
+    for role in ("tencent", "sina", "calendar_documents"):
+        originals = raw[role] if role == "calendar_documents" else [raw[role]]
+        identities = []
+        for original in originals:
+            source = dict(document(base64.b64decode(original["raw_base64"]).replace(b"600519", b"600887"),
+                original["source_url"].replace("600519", "600887"), original["fetched_at"]), http_status=200)
+            identity = sha256((source["source_url"] + "\n" + source["fetched_at"] + "\n" + source["sha256"]).encode()).hexdigest()
+            documents[identity] = source
+            identities.append(identity)
+        references[role] = identities if role == "calendar_documents" else identities[0]
+    quote_ref = write(root, "runtime/v3-native-quote.json", dict(version="quote-session-collection-v1",
+        scope="TEST_ONLY", status="collected_not_verified", finished_at=raw["tencent"]["fetched_at"],
+        documents=documents, references={"600887": dict(symbol="600887", calendar_exchange="SSE", document_refs=references)}))
+    quote, quote_result = service._qualified_quote(root, analysis, quote_ref, now, read)
+    checks, validity, bridge, ready = service._assess(analysis,
+        ValuationResultCodec().from_payload(analysis["valuation"]), quote, quote_result,
+        windows, scans, result, review, route)
+    by_id = {row["id"]: row for row in checks}
+    assert all(by_id[name]["status"] == "PASS" for name in (
+        "capital_structure", "distributions", "material_events", "financial_updates"))
+    assert quote_result["status"] == "BLOCKED"
+    assert "QUOTE_NOT_LATEST_QUALIFIED_CLOSE" in quote_result["reason_codes"]
+    assert validity.status == "VALID"
+    assert not ready and bridge.bridge_status != "READY"
+    assert by_id["distributions"]["details"]["actual_cash_per_share"] is None
+
+    # Same binding and read clock at the final recheck; no authentication or
+    # proof result is patched. Original bytes and trust are replayed again.
+    again = service._reconcile(root, analysis, ledger_ref, case["comparison_date"], windows, now, read,
+                               materiality_binding=case["materiality"])
+    reviewed_again, route_again = service._materiality(root, analysis, case["materiality"], windows, scans, now, read)
+    assert again == result and reviewed_again == review and route_again == route
+    assert service._assess(analysis, ValuationResultCodec().from_payload(analysis["valuation"]),
+        quote, quote_result, windows, scans, again, reviewed_again, route_again) == (checks, validity, bridge, ready)
+
+
 def test_sse_checkpoint_consumption_preserves_share_class_and_cutoff(tmp_path, monkeypatch):
     """TEST_ONLY extraction cache; native parser and consumer remain real."""
     from test_sse_capital_checkpoint_v1 import sample
