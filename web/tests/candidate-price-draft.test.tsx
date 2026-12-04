@@ -1588,3 +1588,27 @@ it("keeps partial event originals out of complete cash evidence and shows the fa
   expect(html).not.toContain("原件事实：不得当完整核验结果展示");
   expect(html).not.toContain("当前研究比较口径已核验，仍未批准");
 });
+
+it("keeps partial source review separate from consumed model calculations", () => {
+  const review = alignmentFixture();
+  review.conditional_price!.alignment!.checks![3].details = {
+    candidate_event_impact: {
+      schema_version: "candidate-event-impact-draft-v1",
+      action: "no_order",
+      materiality_approved: false,
+      items: [
+        {
+          title: "TEST_ONLY partial board",
+          source_coverage: "PARTIAL",
+          rationale: "未消费条款可能改变结论",
+          consumed_model_values: [],
+          unresolved_inputs: ["资金义务条款尚未完整核验"],
+        },
+      ],
+    },
+  };
+  const html = renderToStaticMarkup(<CandidatePriceDraft review={review} />);
+  expect(html).toContain("部分条款已核验；完整公告及模型影响仍待核。");
+  expect(html).toContain("资金义务条款尚未完整核验");
+  expect(html).not.toContain("当前研究比较口径已核验，仍未批准");
+});

@@ -192,8 +192,8 @@ def test_real_governance_families_consume_same_source_window():
     obs = json.loads((folder / "observation.json").read_bytes())
     raw = (folder / "event-scan.json").read_bytes()
     assert sha256(raw).hexdigest() == obs["scan_binding"]["sha256"]
-    partial = {"1225338019", "1225322140", "1225259570", "1225259487"}
-    ids = partial | {"1225644520", "1225511485", "1225511466", "1225547701", "1225547678",
+    partial = {"1225322140", "1225259570", "1225259487"}
+    ids = partial | {"1225338019", "1225644520", "1225511485", "1225511466", "1225547701", "1225547678",
                      "1225436626", "1225436623", "1225615375", "1225481292", "1225143595"}
     window = dict(acquired_at=obs["acquired_at"], announcements=[r for r in json.loads(raw)["announcements"]
                   if r["announcement_id"] in ids])
@@ -203,9 +203,9 @@ def test_real_governance_families_consume_same_source_window():
     assert all(r["facts"] for r in rows), [(r["announcement_id"], r["unresolved"]) for r in rows]
     assert {r["announcement_id"] for r in rows if r["unresolved"]} == partial
     inventory = service._event_consumption_inventory(a, rows)
-    assert inventory["parsed_announcements"] == 10
-    assert inventory["partially_parsed_announcements"] == 4
-    assert inventory["code_gap_announcements"] == 4
+    assert inventory["parsed_announcements"] == 11
+    assert inventory["partially_parsed_announcements"] == 3
+    assert inventory["code_gap_announcements"] == 3
     assert all(not r["materiality_approved"] and not r["model_inputs_changed"] for r in rows)
 
 
@@ -252,3 +252,66 @@ def test_real_annual_proposal_preserves_implementation_and_payment_boundary():
     inventory = service._event_consumption_inventory(a, [row])
     assert inventory["parsed_announcements"] == 0 and inventory["code_gap_announcements"] == 1
     assert row["unresolved"][0]["reason"] == "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE"
+
+
+@pytest.mark.parametrize("damage", [None, "candidate", "descriptor", "no_gap", "no_path"])
+def test_partial_terms_reach_review_without_complete_source_or_cash_effect(damage):
+    from value_investment_agent.application.research.candidate_event_impact_v2 import build_candidate_event_impact_v2
+    a, _ = analysis()
+    a["source_native_cash_review"] = dict(candidate_binding=a["review_binding"]["candidate_binding"],
+        model_context=dict(input_descriptor_sha256=a["input_descriptor_sha256"]))
+    event = dict(status="PARTIALLY_VERIFIED_SOURCE_TERMS",
+        candidate_binding=deepcopy(a["review_binding"]["candidate_binding"]),
+        input_descriptor_sha256=a["input_descriptor_sha256"],
+        announcement_id="TEST_ONLY_PARTIAL", title="TEST_ONLY", published_at="2026-06-30T00:00:00+08:00",
+        unresolved=[dict(reason="BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE", unparsed_sections=["TEST_ONLY unknown obligation"])],
+        facts=[dict(binding=dict(path="TEST_ONLY/original.pdf", sha256="f"*64), source_url="TEST_ONLY",
+            source_available_at="2026-07-01T00:00:00+08:00", terms=dict(
+                event_type="REPORTED_BOARD_RESOLUTION_TERMS", affected_model_fields=["financing_assumptions"],
+                all_originals_parsed=False))])
+    if damage == "candidate": event["candidate_binding"] = {}
+    if damage == "descriptor": event["input_descriptor_sha256"] = "0"*64
+    if damage == "no_gap": event["unresolved"] = []
+    if damage == "no_path":
+        a.pop("source_native_cash_review")
+        a.pop("joint_capital_review", None)
+    before = deepcopy((a, event))
+    result = build_candidate_event_impact_v2(a, [event])
+    assert (a, event) == before
+    assert not result["materiality_approved"] and result["action"] == "no_order"
+    if damage:
+        assert result["items"] == []
+    else:
+        item, = result["items"]
+        assert item["status"] == "PARTIAL_SOURCE_IMPACT_REVIEW_REQUIRED"
+        assert item["source_coverage"] == "PARTIAL" and not item["all_originals_parsed"]
+        assert item["unresolved_source_sections"] == event["unresolved"]
+        assert item["consumed_model_values"] == [] and item["quantified_profit_effect"] is None
+        assert not item["model_inputs_changed"] and not item["formal_decision"]
+        assert not result["model_validity_granted"]
+
+
+def test_real_repurchase_vote_reaches_consumer_but_not_capital_implementation():
+    location = os.environ.get("F2_FINANCING_REAL_ROOT")
+    if not location:
+        pytest.skip("Real official-original workspace must be explicitly supplied")
+    root = Path(location)
+    folder = root / "runtime/f2-yili-complete-window-20261204T011240"
+    obs = json.loads((folder / "observation.json").read_bytes())
+    raw = (folder / "event-scan.json").read_bytes()
+    assert sha256(raw).hexdigest() == obs["scan_binding"]["sha256"]
+    window = dict(acquired_at=obs["acquired_at"], announcements=[r for r in json.loads(raw)["announcements"]
+                  if r["announcement_id"] == "1225568026"])
+    a, _ = analysis()
+    row, = service._operating_events(a, [window], NOW, lambda b: _bound(root, b), v3_financing_redemptions=True)
+    assert row["status"] == "PARTIALLY_VERIFIED_SOURCE_TERMS", row
+    terms = row["facts"][0]["terms"]
+    assert terms["resolution_kind"] == "REPURCHASE_PLAN_APPROVED"
+    assert len(terms["agenda_items"]) == 8
+    assert not terms["implementation_verified"] and not terms["payment_verified"]
+    assert not terms["capital_change_verified"] and not terms["all_originals_parsed"]
+    assert row["unresolved"][0]["reason"] == "SHAREHOLDER_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE"
+    inventory = service._event_consumption_inventory(a, [row])
+    assert inventory["partially_parsed_announcements"] == 1
+    assert inventory["parsed_announcements"] == 0
+    assert not inventory["current_comparison_granted"]

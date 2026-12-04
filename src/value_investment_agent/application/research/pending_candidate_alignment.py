@@ -2147,6 +2147,13 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                             limitations=["决议仅证明通过议案，不证明最终每股金额、实施或支付。"],
                             action="no_order",
                         )
+                    elif (allow_quarterly_report and v3_financing_redemptions
+                          and event["title"].endswith("临时股东会决议公告")):
+                        from ...infrastructure.filings.shareholder_resolution_terms_v1 import parse_shareholder_resolution_terms
+                        resolution = parse_shareholder_resolution_terms(pages, symbol=analysis["symbol"])
+                        terms = dict(resolution, effective_date=None, affected_model_fields=[],
+                            summary="股东会逐项表决事实已提取，未消费上下文及比例差异保留待核。",
+                            implication="表决批准不证明实际回购、注销、分红实施或资金到账。")
                     elif (event["title"].endswith(("年度股东会决议公告", "年度股东大会决议公告"))
                           and any(label in "".join("".join(pages).split())
                                   for label in ("年度利润分配预案", "年度利润分配方案"))):
@@ -2389,6 +2396,7 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                             reason={
                                 "REPORTED_BOARD_RESOLUTION_TERMS": "BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
                                 "REPORTED_ANNUAL_DIVIDEND_PROPOSAL": "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE",
+                                "SHAREHOLDER_MEETING_RESOLUTION": "SHAREHOLDER_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
                             }.get(terms.get("event_type"), "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"),
                             parsing_scope=terms.get("parsing_scope"),
                             unparsed_sections=deepcopy(terms.get("unparsed_sections", []))))
@@ -2430,7 +2438,8 @@ def _event_consumption_inventory(analysis, rows):
                    "OPERATING_EVENT_BOUNDED_COMPLETE_PAGES_REQUIRED",
                    "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE",
                    "BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
-                   "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE"}
+                   "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE",
+                   "SHAREHOLDER_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE"}
     conflicts = {"OPERATING_EVENT_DOCUMENT_DATE_MISMATCH",
                  "OPERATING_EVENT_PUBLICATION_MISMATCH",
                  "OPERATING_EVENT_OFFICIAL_IDENTITY_MISMATCH",

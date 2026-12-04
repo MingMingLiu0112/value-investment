@@ -1,11 +1,72 @@
 """Board agenda/vote facts, with explicit incomplete semantic coverage."""
 from datetime import date
+from decimal import Decimal, localcontext
 import re
 
 from .operating_event_terms import _Original, _match, _day, _GUARANTEE, _PUBLICATION_DATE
 
 CN = '一二三四五六七八九十'
 DAY = r'20[0-9]{2}年[0-9]{1,2}月[0-9]{1,2}日'
+
+
+def _plan_budget(text, title, issuer):
+    """Validate numbered plan terms as a unit; historical authorization stays separate."""
+    plan = title.removeprefix('公司')
+    service = re.search(r'第[' + CN + r']+期长期服务计划$', plan)
+    if service:
+        plan = service[0]
+        if title not in (issuer + plan, '公司' + plan, plan):
+            raise ValueError('BOARD_TERMS_PLAN_ISSUER_CONFLICT')
+    elif not re.fullmatch(r'20[0-9]{2}年持股计划\(第[' + CN + r']+期\)', plan):
+        return None
+    name = re.escape(plan)
+    money = r'(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?'
+    if service:
+        prefix = r'1、' + name + r'的资金来源为员工的合法薪酬与奖金额度,资金总额为(?P<budget>' + money + r')元;'
+        timing = r'3、' + name + r'标的股票的锁定期为(?P<lock>[0-9]+)个月,自公司公告标的股票登记至当期计划时起计算;'
+        timing += r'4、' + name + r'经公司董事会审议通过后(?P<purchase>[0-9]+)个月内完成购买;5、'
+        table_title = '占' + name + '总份额的比例'
+    else:
+        base = re.escape(plan.split('(')[0])
+        prefix = r'1、' + name + r'的资金来源:根据《' + base + r'》规定,本期持股计划奖励金扣除个人所得税后划入资金账户的资金总额为人民币(?P<budget>' + money + r')元;'
+        timing = r'3、' + name + r'的存续期为(?P<duration>[0-9]+)个月,自公司公告标的股票登记至当期持股计划之日起算;'
+        timing += r'4、' + name + r'所获标的股票的锁定期为(?P<lock>[0-9]+)个月,自公司公告标的股票登记至当期持股计划之日起算;'
+        timing += r'5、' + name + r'经董事会审议通过后(?P<purchase>[0-9]+)个月内完成购买;6、'
+        table_title = '占持股计划总份额的比例'
+    pattern = (prefix + r'2、' + name + r'股票来源于二级市场购买;' + timing + name
+        + r'参与人的持有情况如下:持有人持有份额\(份\)' + table_title + r'\(%\)'
+        r'(?P<names>[\u4e00-\u9fff]{2,4}(?:、[\u4e00-\u9fff]{2,4})*)\(共(?P<named_count>[0-9]+)人\)'
+        r'(?P<named_units>' + money + r')(?P<named_pct>[0-9]{1,2}\.[0-9]{2})'
+        r'其他员工(?P<others>[0-9]+)人(?P<other_units>' + money + r')(?P<other_pct>[0-9]{1,2}\.[0-9]{2})'
+        r'合计(?P<total_count>[0-9]+)人(?P<total_units>' + money + r')100')
+    match = re.match(pattern, text)
+    if not match:
+        return None
+    d = lambda key: Decimal(match[key].replace(',', ''))
+    names = match['names'].split('、')
+    if (len(set(names)) != len(names) or len(names) != int(match['named_count'])
+            or len(names) + int(match['others']) != int(match['total_count'])
+            or not 0 < d('named_units') < d('total_units')
+            or d('named_units') + d('other_units') != d('total_units')
+            or d('total_units') != d('budget')
+            or d('named_pct') + d('other_pct') != 100):
+        raise ValueError('BOARD_TERMS_PLAN_BUDGET_TABLE_CONFLICT')
+    with localcontext() as ctx:
+        ctx.prec = 50
+        if any(abs(d(units) / d('total_units') * 100 - d(pct)) > Decimal('.005')
+               for units, pct in [('named_units', 'named_pct'), ('other_units', 'other_pct')]):
+            raise ValueError('BOARD_TERMS_PLAN_PERCENT_CONFLICT')
+    lock, purchase = int(match['lock']), int(match['purchase'])
+    duration = int(match['duration']) if not service else None
+    if min(lock, purchase) <= 0 or (duration is not None and duration < lock):
+        raise ValueError('BOARD_TERMS_PLAN_DURATION_CONFLICT')
+    return match[0], dict(kind='EMPLOYEE_PLAN_BUDGET_AND_TERMS_AS_RESOLVED', plan_name=plan,
+        budget_cny=str(d('budget')), funding_source='EMPLOYEE_LAWFUL_SALARY_AND_BONUS' if service else 'PLAN_REWARD_AFTER_PERSONAL_INCOME_TAX',
+        stock_source='SECONDARY_MARKET_PURCHASE_PLANNED', lock_months=lock, duration_months=duration,
+        lock_start_basis='ANNOUNCED_REGISTRATION_TO_PLAN', purchase_deadline_months_after_board_resolution=purchase,
+        named_holders=names, named_units=str(d('named_units')), other_employee_count=int(match['others']),
+        other_units=str(d('other_units')), total_holder_count=int(match['total_count']), total_units=str(d('total_units')),
+        unit_scope='PLAN_UNITS_NOT_ISSUER_SHARES', execution_status='RESOLUTION_ONLY_NOT_PAYMENT_OR_PURCHASE_VERIFIED')
 
 
 def _integer(text):
@@ -98,12 +159,37 @@ def parse_board_resolution_terms(pages, *, symbol):
         for part in (before, after):
             remaining = part
             while remaining:
+                service_plan = re.search(r'第[' + CN + r']+期长期服务计划$', head['title'])
+                authorization = None
+                if service_plan:
+                    authorization = re.match(r'《' + re.escape(m['issuer'])
+                        + r'长期服务计划》\(简称“长期服务计划”\)已于(?P<date>' + DAY
+                        + r')经公司(?P<year>20[0-9]{2})年第[' + CN + r']+次临时股东大会审议通过。'
+                        r'根据长期服务计划的相关规定,公司' + re.escape(service_plan[0]) + r'具体内容如下:', remaining)
+                if authorization:
+                    authorized_date = _day(authorization['date'])
+                    if authorized_date > meeting_date or authorized_date[:4] != authorization['year']:
+                        raise ValueError('BOARD_TERMS_PLAN_AUTHORIZATION_DATE_CONFLICT')
+                    facts.append(dict(kind='PRIOR_PLAN_AUTHORIZATION_AS_DISCLOSED',
+                                      authorization_date=authorized_date, plan_name='长期服务计划',
+                                      original_text=authorization[0], independently_verified=False))
+                    remaining = remaining[authorization.end():]
+                    continue
+                plan_terms = _plan_budget(remaining, head['title'], m['issuer'])
+                if plan_terms:
+                    raw, plan_fact = plan_terms
+                    facts.append(dict(plan_fact, original_text=raw))
+                    remaining = remaining[len(raw):]
+                    continue
                 recognized = next((x for pattern in clauses if (x := re.match(pattern, remaining))), None)
                 if recognized is None:
                     # Preserve every gap; later known clauses do not erase the
                     # unsupported economic text preceding them.
                     next_matches = [x for pattern in clauses if (x := re.search(pattern, remaining))]
                     cut = min((x.start() for x in next_matches), default=len(remaining))
+                    for start in re.finditer('1、', remaining):
+                        if start.start() and _plan_budget(remaining[start.start():], head['title'], m['issuer']):
+                            cut = min(cut, start.start())
                     unresolved.append(dict(scope=f'agenda_{index}', reason_code='BOARD_TERMS_ADDITIONAL_CLAUSES_UNVERIFIED', text=remaining[:cut]))
                     remaining = remaining[cut:]
                     continue
@@ -173,5 +259,5 @@ def parse_board_resolution_terms(pages, *, symbol):
                 implication='议案和表决事实须另做经济影响及实施证据核验；不是执行、资金到账或股本连续性证明。',
                 limitations=['空affected_model_fields表示本组件不映射经济数值，不表示无经济或资本影响。',
                              '未知正文及附件保留partial，调用方不得提升为全公告解析完成。',
-                             '金额仅保留原文，不推算资金；来源hash及披露索引须由调用方绑定。'],
+                             '计划预算及份额只按原件勾稽，不证明发行人实付、员工到账或股票购买；来源hash及披露索引须由调用方绑定。'],
                 evidence_excerpts=excerpts, physical_pages=sorted({e['physical_page'] for e in excerpts}), action='no_order')

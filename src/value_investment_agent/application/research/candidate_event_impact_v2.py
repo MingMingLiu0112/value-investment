@@ -1,8 +1,18 @@
 """Successor event semantics for source-verified F2 originals; never approval."""
+from copy import deepcopy
+
 from .candidate_event_impact import build_candidate_event_impact
 
 # These are review obligations, not default NO_EFFECT or financing assumptions.
 _REVIEW = {
+    "SHAREHOLDER_MEETING_RESOLUTION": (
+        "SHAREHOLDER_RESOLUTION_IMPLEMENTATION_REVIEW_REQUIRED",
+        "股东会表决与实际资本行动分别核验，不按批准方案调整股本或现金。",
+        ["未消费的表决及法律意见", "同方案实施与注销登记原件", "同候选资金及股本影响"]),
+    "REPORTED_ANNUAL_DIVIDEND_PROPOSAL": (
+        "PROPOSED_ANNUAL_DISTRIBUTION_REVIEW_REQUIRED",
+        "年度分配预案及历史派息勾稽不证明批准、实施或付款；同候选已计分配不得重复扣除。",
+        ["同年度有权批准与最终实施原件", "登记股本及除息权益口径", "原候选已包含分配的期次与金额"]),
     "REPORTED_BOARD_RESOLUTION_TERMS": (
         "BOARD_RESOLUTION_EXECUTION_AND_IMPACT_REVIEW_REQUIRED",
         "董事会审议及表决不等于议案执行；融资、分配或资本行动须与对应实施原件关联。",
@@ -72,4 +82,39 @@ def build_candidate_event_impact_v2(analysis, events):
         item["status"], item["rationale"], required = rule
         item["unresolved_inputs"] = list(required)
         item["event_semantics_version"] = "candidate-event-impact-v2"
+    # Partial originals carry usable terms but cannot enter the complete-event
+    # calculator. Retain them as candidate-bound review work, without promoting
+    # source coverage or computing an effect from incomplete clauses.
+    if result["status"] == "CANDIDATE_ECONOMIC_PATH_UNAVAILABLE":
+        return result
+    candidate = analysis["review_binding"]["candidate_binding"]
+    for event in events:
+        if (event.get("status") != "PARTIALLY_VERIFIED_SOURCE_TERMS"
+                or event.get("candidate_binding") != candidate
+                or event.get("input_descriptor_sha256") != analysis["input_descriptor_sha256"]
+                or not event.get("unresolved")):
+            continue
+        for fact in event.get("facts", []):
+            parsed = fact["terms"]
+            kind = parsed.get("event_type")
+            rule = _REVIEW.get(kind)
+            required = list(rule[2]) if rule else ["完整条款与本候选的经济影响"]
+            required.insert(0, "补齐原件未消费条款后重新核验；当前不是完整公告结论")
+            result["items"].append(dict(
+                announcement_id=event["announcement_id"], title=event["title"],
+                event_type=kind, published_at=event["published_at"],
+                evidence_binding=deepcopy(fact["binding"]), source_url=fact["source_url"],
+                source_available_at=fact["source_available_at"],
+                status="PARTIAL_SOURCE_IMPACT_REVIEW_REQUIRED",
+                rationale="已核条款保留供本候选复核；未消费条款可能改变结论，暂不量化模型影响。",
+                source_coverage="PARTIAL", all_originals_parsed=False,
+                unresolved_source_sections=deepcopy(event["unresolved"]),
+                affected_model_fields=list(parsed.get("affected_model_fields") or []),
+                unmapped_model_fields=list(parsed.get("affected_model_fields") or []),
+                consumed_model_values=[], derived_price_changes=[], derived_financial_changes=[],
+                unresolved_inputs=required, quantified_profit_effect=None,
+                model_inputs_changed=False, model_recalculation_completed=False,
+                formal_decision=False, action="no_order"))
+    if result["items"]:
+        result["status"] = "UNAPPROVED_RESEARCH_DRAFT"
     return result

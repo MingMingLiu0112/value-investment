@@ -2153,7 +2153,7 @@ function CandidateEventImpact({ value }: { value: unknown }) {
     <section aria-label="当前候选事件复核草案">
       <h6>这些公告具体影响本候选的哪些计算？</h6>
       <p>
-        未批准复核草案。以下是已消费的条件计算，不是新盈利预测；模型年份不等同公告所属会计年度。
+        未批准复核草案。分别列出可对照的计算与尚待补齐的条款，不改写原预测。
       </p>
       {items.map((item, i) => {
         const changes = Array.isArray(item.derived_price_changes)
@@ -2177,6 +2177,9 @@ function CandidateEventImpact({ value }: { value: unknown }) {
         return (
           <article key={i}>
             <strong>{text(item.title)}</strong>
+            {item.source_coverage === "PARTIAL" && (
+              <p>部分条款已核验；完整公告及模型影响仍待核。</p>
+            )}
             <p>{text(item.rationale)}</p>
             {changes.map((change, k) => (
               <p key={k}>

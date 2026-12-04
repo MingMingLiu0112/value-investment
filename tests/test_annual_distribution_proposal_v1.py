@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from value_investment_agent.infrastructure.filings.annual_distribution_proposal_v1 import (
+    _risk_table,
     parse_annual_distribution_proposal,
 )
 
@@ -46,6 +47,7 @@ def test_synthetic_proposal_is_precise_partial_and_not_implementation():
     assert result["terms"]["issuer_reported_annual_cash_total_cny"] == "100.00"
     assert result["terms"]["issuer_reported_cash_buyback_cny"] == "2.00"
     assert result["terms"]["issuer_reported_cancellation_table_current_year_cny"] is None
+    assert result["terms"]["risk_warning_table"]["status"] == "UNVERIFIED_TABLE_LAYOUT_OR_ARITHMETIC"
     assert len(result["unparsed_original_pages"]) == 3
     assert "回购注销总额" in result["unparsed_original_pages"][1]["text"]
     assert not result["terms"]["implementation_verified"]
@@ -103,5 +105,73 @@ def test_real_original_bound_sha_and_three_page_replay():
     assert terms["proposed_current_cash_cny"] == "5692824600.30"
     assert terms["issuer_reported_prior_interim_paid_cny"] == "3036173120.16"
     assert terms["issuer_reported_annual_cash_total_cny"] == "8728997720.46"
-    assert terms["issuer_reported_cancellation_table_current_year_cny"] is None
+    assert terms["issuer_reported_cancellation_table_current_year_cny"] == "1006823221.86"
+    table = terms["risk_warning_table"]
+    assert table["status"] == "VERIFIED_TABLE_CELLS_AND_ARITHMETIC"
+    assert [row["fiscal_year"] for row in table["years"]] == [2025, 2024, 2023]
+    assert table["years"][1]["cancellation_amount_cny"] == "0"
+    assert table["three_year_cash_total_cny"] == "24085256180.20"
+    assert table["three_year_cancellation_total_cny"] == "2006826176.66"
+    assert table["three_year_cash_and_cancellation_total_cny"] == "26092082356.86"
+    assert table["reported_cash_distribution_ratio_percent"] == "257.09"
+    assert table["reported_other_risk_warning"] is False
+    assert "OTHER_RISK_WARNING_TABLE_AND_THREE_YEAR_RATIOS" not in result["unparsed_sections"]
     assert {row["physical_page"] for row in result["evidence_excerpts"]} == {1, 2, 3}
+
+
+def test_real_table_modified_prior_column_stays_generic_and_bad_sum_stays_partial():
+    root = os.environ.get("F2_FINANCING_REAL_ROOT")
+    if not root:
+        pytest.skip("F2_FINANCING_REAL_ROOT required for official-original replay")
+    import pymupdf
+
+    path = Path(root) / ("runtime/direct-cash-600887-recovery-20261117T172437931869Z-"
+                         "073bd450-full-window/600887-1225259343.pdf")
+    pages = [page.get_text() for page in pymupdf.open(path)]
+    changed = deepcopy(pages)
+    changed[1] = changed[1].replace("1,006,823,221.86\n0\n1,000,002,954.80",
+                                    "1,006,823,221.86\n100.00\n1,000,002,954.80")
+    changed[1] = changed[1].replace("2,006,826,176.66", "2,006,826,276.66")
+    changed[1] = changed[1].replace("26,092,082,356.86", "26,092,082,456.86")
+    result = parse_annual_distribution_proposal(changed, symbol="600887", published_date="2026-04-30")
+    assert result["terms"]["risk_warning_table"]["status"] == "VERIFIED_TABLE_CELLS_AND_ARITHMETIC"
+    assert result["terms"]["risk_warning_table"]["years"][1]["cancellation_amount_cny"] == "100.00"
+    damaged = deepcopy(pages)
+    damaged[1] = damaged[1].replace("2,006,826,176.66", "2,006,826,176.67")
+    result = parse_annual_distribution_proposal(damaged, symbol="600887", published_date="2026-04-30")
+    assert result["terms"]["risk_warning_table"]["status"] == "UNVERIFIED_TABLE_LAYOUT_OR_ARITHMETIC"
+    assert result["terms"]["issuer_reported_cancellation_table_current_year_cny"] is None
+    assert "OTHER_RISK_WARNING_TABLE_AND_THREE_YEAR_RATIOS" in result["unparsed_sections"]
+    damaged = deepcopy(pages)
+    damaged[1] = damaged[1].replace("5,000万元\n否", "5,000万元\n是")
+    result = parse_annual_distribution_proposal(damaged, symbol="600887", published_date="2026-04-30")
+    assert result["terms"]["risk_warning_table"]["status"] == "UNVERIFIED_TABLE_LAYOUT_OR_ARITHMETIC"
+    damaged = deepcopy(pages)
+    damaged[1] = damaged[1].replace("本年度末母公司报表未分配利", "其他公司报表未分配利")
+    result = parse_annual_distribution_proposal(damaged, symbol="600887", published_date="2026-04-30")
+    assert result["terms"]["risk_warning_table"]["status"] == "UNVERIFIED_TABLE_LAYOUT_OR_ARITHMETIC"
+
+
+def test_small_amount_table_requires_yes_for_both_thresholds_and_warning():
+    page = "\n".join([
+        "（二）是否可能触及其他风险警示情形", "项目", "2025年度", "2024年度", "2023年度",
+        "现金分红总额（元）", "5,000,000.00", "5,000,000.00", "5,000,000.00",
+        "回购注销总额（元）", "0", "0", "0",
+        "归属于上市公司股东的净利润", "（元）", "100,000,000.00", "100,000,000.00", "100,000,000.00",
+        "本年度末母公司报表未分配利", "润（元）", "20,000,000.00",
+        "最近三个会计年度累计现金分", "红总额（元）", "15,000,000.00",
+        "最近三个会计年度累计回购注", "销总额（元）", "0",
+        "最近三个会计年度平均净利润", "（元）", "100,000,000.00",
+        "最近三个会计年度累计现金分", "红及回购注销总额（元）", "15,000,000.00",
+        "最近三个会计年度累计现金分", "红及回购注销总额是否低于", "5,000万元", "是",
+        "现金分红比例（%）", "15.00", "现金分红比例是否低于30%", "是",
+        "是否触及《上海证券交易所股", "票上市规则》第9.8.1条第一款",
+        "第（八）项规定的可能被实施", "其他风险警示的情形", "是",
+    ])
+    verified = _risk_table(page, 2025, 5_000_000, 0)
+    assert verified["status"] == "VERIFIED_TABLE_CELLS_AND_ARITHMETIC"
+    assert verified["reported_other_risk_warning"] is True
+    for old, new in [("5,000万元\n是", "5,000万元\n否"),
+                     ("现金分红比例是否低于30%\n是", "现金分红比例是否低于30%\n否"),
+                     ("其他风险警示的情形\n是", "其他风险警示的情形\n否")]:
+        assert _risk_table(page.replace(old, new), 2025, 5_000_000, 0)["status"] == "UNVERIFIED_TABLE_LAYOUT_OR_ARITHMETIC"
