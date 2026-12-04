@@ -1909,6 +1909,8 @@ export type ValueWorkbenchTaskHistory = {
 };
 export interface ParentCashTaskValuation {
   status: "VERIFIED_CONDITIONAL_VALUATION";
+  read_mode?: "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE";
+  archive_read_mode?: "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE";
   task_id: string;
   symbol: string;
   valuation_date: string;

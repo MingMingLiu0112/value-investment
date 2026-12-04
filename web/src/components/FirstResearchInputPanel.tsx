@@ -719,6 +719,15 @@ function alignedPriceMatches(data: FirstResearchInputResponse): boolean {
   );
 }
 
+function scenarioRatePath(value: unknown): string {
+  if (!Array.isArray(value) || value.length === 0) return "未提供";
+  const values = value.map((v) =>
+    typeof v === "string" || typeof v === "number" ? Number(v) : NaN,
+  );
+  if (!values.every(Number.isFinite)) return "原稿格式待核，见明细";
+  return `${values.length}年：首年 ${(values[0] * 100).toFixed(2)}%，末年 ${(values[values.length - 1] * 100).toFixed(2)}%`;
+}
+
 function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
   const cash = data.direct_owner_cash!;
   const scenarioAssumptions = record(data.operating_assumptions);
@@ -949,14 +958,21 @@ function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
           <section key={name} aria-label={`${name}经营与留存假设`}>
             <h5>{name} 经营与留存假设（条件预测）</h5>
             <p>
-              经营现金及支付路径见下方年度现金账；留存率原稿：
-              {supplied(scenario.forecast_retentions)}
+              经营现金及支付路径见年度现金账；留存率：
+              {scenarioRatePath(scenario.forecast_retentions)}
             </p>
             <p>
-              权益回报率原稿：{supplied(scenario.forecast_roes)}；终端条件理由：
+              权益回报率：{scenarioRatePath(scenario.forecast_roes)}
+              ；终端条件理由：
               {supplied(record(scenario.terminal).rationale)}
             </p>
-            <DetailSection title={`${name}来源绑定情景原稿`} value={scenario} />
+            <details>
+              <summary>{name} 完整年度假设与来源</summary>
+              <DetailSection
+                title={`${name}来源绑定情景原稿`}
+                value={scenario}
+              />
+            </details>
           </section>
         );
       })}

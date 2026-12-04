@@ -573,18 +573,21 @@ def test_valuation_comparison_requires_shared_f2_and_latest_qualified_quote(
     else:
         assert routes._comparison_quote(alignment) == expected
 
-@pytest.mark.parametrize("scheduled,aligned,restricted", [
-    (False, False, False),
-    (True, False, False),
-    (True, True, False),
-    (True, True, True),
-    (True, False, True),
+@pytest.mark.parametrize("scheduled,aligned,restricted,archived", [
+    (False, False, False, False),
+    (True, False, False, False),
+    (True, True, False, False),
+    (True, True, True, False),
+    (True, False, True, False),
+    (True, True, False, True),
 ])
 def test_verified_valuation_api_preserves_annual_cash_and_total_distribution(
-    tmp_path, monkeypatch, scheduled, aligned, restricted,
+    tmp_path, monkeypatch, scheduled, aligned, restricted, archived,
 ):
     from value_investment_agent.application.research import parent_cash_task_alignment_v3
     from value_investment_agent.application.research import parent_cash_task_distribution_receipt_v1
+    from value_investment_agent.application.research import parent_cash_task_completion_v1
+    from value_investment_agent.application.research import parent_cash_archive_read_v1
 
     task_id = "rt-" + "e" * 32
     receipt_path = routes.valuation_receipt_path(tmp_path, task_id)
@@ -617,6 +620,13 @@ def test_verified_valuation_api_preserves_annual_cash_and_total_distribution(
         )
 
     monkeypatch.setattr(parent_cash_task_distribution_receipt_v1, "replay", replay)
+    if archived:
+        def old_replay(**kwargs):
+            raise ValueError("PARENT_TASK_RECEIPT_OR_IMPLEMENTATION_CHANGED")
+
+        monkeypatch.setattr(parent_cash_task_completion_v1, "replay_task_receipt", old_replay)
+        monkeypatch.setattr(parent_cash_archive_read_v1,
+                            "recompute_archive_with_current_implementation", replay)
     alignment = dict(status="ALIGNED_FOR_RESEARCH_COMPARISON" if aligned else "BLOCKED",
                      currentpricecomparison=aligned, reason_codes=[] if aligned else ["TEST_MISSING_SHARE_BASIS"],
                      quote=dict(status="QUALIFIED", quote_date="2026-11-25", current_price="33.58",
@@ -635,10 +645,15 @@ def test_verified_valuation_api_preserves_annual_cash_and_total_distribution(
     assert payload["condition_price"] is None
     assert payload["formal_eligibility"] is False
     assert payload["action"] == "no_order"
+    assert payload.get("read_mode") == (
+        "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE" if archived else None)
     quote = {"trade_date": "2026-11-25", "close_cny": "33.58"}
     assert payload["qualified_close"] == quote
-    assert payload["current_comparable"] is (aligned and not restricted)
-    assert payload["comparison_quote"] == (quote if aligned and not restricted else None)
+    assert payload["current_comparable"] is (aligned and not restricted and not archived)
+    assert payload["comparison_quote"] == (quote if aligned and not restricted and not archived else None)
+    if archived:
+        assert payload["alignment_status"] == "ARCHIVE_READ_ONLY_NOT_CURRENT_CANDIDATE"
+        assert "ARCHIVE_READ_ONLY_NOT_CURRENT_CANDIDATE" in payload["alignment_reason_codes"]
     if not aligned:
         assert "TEST_MISSING_SHARE_BASIS" in payload["alignment_reason_codes"]
     if restricted:
@@ -648,7 +663,7 @@ def test_verified_valuation_api_preserves_annual_cash_and_total_distribution(
         assert payload["alignment_reason_codes"] == [
             *alignment["reason_codes"], "RESEARCH_RANGE_NOT_ADOPTED",
         ]
-    else:
+    elif not archived:
         assert "adoptable_valuation" not in payload
         assert "annual_input_limitations" not in payload
         assert payload["alignment_status"] == alignment["status"]

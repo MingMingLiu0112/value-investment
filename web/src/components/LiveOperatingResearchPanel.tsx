@@ -557,7 +557,12 @@ export function ParentCashTaskValuationRead({
         status === 404
           ? "研究执行已结束，但还没有封存条件估值回执。请先查看该任务的研究结论与缺项；重新读取不会再次调用模型。"
           : status === 422
-            ? "此任务的条件估值无法通过核验。"
+            ? apiError?.code &&
+              /^(?:PARENT_TASK_[A-Z0-9_]{3,100}|ARCHIVED_TASK_READ_ONLY)$/.test(
+                apiError.code,
+              )
+              ? `此任务的条件估值无法通过核验（错误码：${apiError.code}）。请查看任务历史或稍后重试。`
+              : "此任务的条件估值无法通过核验。"
             : "条件估值暂不可读取或响应无法核验，请手动重试。",
       );
     } finally {
@@ -574,6 +579,14 @@ export function ParentCashTaskValuationRead({
       {error && <p role="status">{error}</p>}
       {valuation && (
         <section aria-label="已核验的条件估值">
+          {(valuation.read_mode ===
+            "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE" ||
+            valuation.archive_read_mode ===
+              "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE") && (
+            <p>
+              使用当前实现重新计算，与历史封存结果逐项一致；原始回执未改写。
+            </p>
+          )}
           {valuation.adoptable_valuation === false && (
             <p>
               该研究区间尚未采用，不能与现价判断高低。
@@ -887,6 +900,7 @@ export function ParentCashTaskHistoryView({
   busy?: boolean;
 }) {
   const [history, setHistory] = useState<ParentCashTaskHistory>();
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [error, setError] = useState<"authorization" | "history">();
   const [sealing, setSealing] = useState<string>();
   const [sealMessage, setSealMessage] = useState("");
@@ -914,12 +928,17 @@ export function ParentCashTaskHistoryView({
     let active = true;
     setHistory(undefined);
     setError(undefined);
+    setLoadingHistory(true);
     void api.parentCashTaskHistory(symbol).then(
       (value) => {
-        if (active) setHistory(value);
+        if (active) {
+          setHistory(value);
+          setLoadingHistory(false);
+        }
       },
       (failure: unknown) => {
         if (!active) return;
+        setLoadingHistory(false);
         setError(
           failure instanceof ApiError && failure.status === 401
             ? "authorization"
@@ -945,6 +964,7 @@ export function ParentCashTaskHistoryView({
         </p>
       )}
       {error === "history" && <p role="alert">任务历史暂不可读取。</p>}
+      {loadingHistory && <p role="status">正在核验母公司现金任务历史…</p>}
       {sealMessage && <p role="status">{sealMessage}</p>}
       <Button onClick={() => setRevision((value) => value + 1)}>
         刷新现金任务历史
@@ -991,6 +1011,7 @@ export function ParentCashTaskHistoryView({
           <div key={item.task_id}>
             <strong>{item.task_id}</strong> · {item.task_contract || "历史任务"}{" "}
             · {item.status}
+            {item.read_only_archive && " · 只读历史归档（不可续跑或重封存）"}
             {item.candidate_status === "COMPILED_CONDITIONAL_NOT_MAIN" &&
               " · 条件现金候选已编译，主估值未采用"}{" "}
             · 当前阶段：
@@ -1198,6 +1219,7 @@ export function ParentCashTaskHistoryView({
               <p role="alert">债务期限试算回执暂无法核验。</p>
             )}
             {onContinue &&
+              !item.read_only_archive &&
               item.financing_policy_terminal_continuation_available &&
               item.financing_policy_correction_receipt_sha256 && (
                 <Popconfirm

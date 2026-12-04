@@ -198,6 +198,25 @@ it("reads parent cash history only when its panel is mounted", () => {
   ParentCashTaskHistoryView({ symbol: "600519" });
   expect(calls.parentCashHistory).toHaveBeenCalledTimes(1);
 });
+it("shows history verification while the first request is pending", async () => {
+  let resolveHistory!: (value: unknown) => void;
+  calls.parentCashHistory.mockReturnValue(
+    new Promise((resolve) => {
+      resolveHistory = resolve;
+    }),
+  );
+  ParentCashTaskHistoryView({ symbol: "600519" });
+  hooks.cursor = 0;
+  expect(
+    JSON.stringify(ParentCashTaskHistoryView({ symbol: "600519" })),
+  ).toContain("正在核验母公司现金任务历史");
+  resolveHistory({ symbol: "600519", items: [] });
+  await Promise.resolve();
+  hooks.cursor = 0;
+  const shown = JSON.stringify(ParentCashTaskHistoryView({ symbol: "600519" }));
+  expect(shown).toContain("暂无相关记录");
+  expect(shown).not.toContain("正在核验母公司现金任务历史");
+});
 it.each(["MODEL_AUTHORIZATION_REQUIRED", "MODEL_CREDENTIAL_REQUIRED"])(
   "blocks start and resume when %s",
   async (status) => {
@@ -2031,6 +2050,7 @@ it("confirms a terminal retry for the eligible V2 predecessor only", async () =>
   await Promise.resolve();
   hooks.cursor = 0;
   const tree = ParentCashTaskHistoryView({ symbol: "600809", onContinue });
+  expect(JSON.stringify(tree)).toContain("只读历史归档（不可续跑或重封存）");
   const actions = nodes(tree).filter(
     (node) => node.props.title === "复用已通过的两个阶段，请求新的悲观终值？",
   );
@@ -2216,6 +2236,36 @@ it("reads only on click and shows exact reported values and evidence", async () 
     expect(shown).toContain(field);
 });
 
+it.each(["read_mode", "archive_read_mode"] as const)(
+  "explains verified archive recomputation from %s without adopting valuation",
+  async (field) => {
+    calls.parentCashValuation.mockResolvedValue({
+      ...valuationReceipt,
+      [field]: "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE",
+      adoptable_valuation: false,
+    });
+    await readValuation();
+    const shown = JSON.stringify(renderValuation());
+    expect(shown).toContain(
+      "使用当前实现重新计算，与历史封存结果逐项一致；原始回执未改写。",
+    );
+    expect(shown).toContain("该研究区间尚未采用");
+    expect(shown).toContain("当前价格比较待核验");
+  },
+);
+
+it("does not explain or promote an unknown archive read mode", async () => {
+  calls.parentCashValuation.mockResolvedValue({
+    ...valuationReceipt,
+    read_mode: "TEST_ONLY_UNKNOWN_MODE",
+    adoptable_valuation: false,
+  });
+  await readValuation();
+  const shown = JSON.stringify(renderValuation());
+  expect(shown).not.toContain("与历史封存结果逐项一致");
+  expect(shown).toContain("该研究区间尚未采用");
+});
+
 it("shows the receipt's annual cash and terminal distribution without rounding", async () => {
   calls.parentCashValuation.mockResolvedValue({
     ...valuationReceipt,
@@ -2293,6 +2343,11 @@ it.each([
     "Base 情景终值的来源引用未通过核验",
   ],
   [new ApiError(422, "UNVERIFIED", null), "无法通过核验"],
+  [new ApiError(422, "C:\\secret\\stack", null), "无法通过核验"],
+  [
+    new ApiError(422, "PARENT_TASK_VALUATION_UNAVAILABLE", "C:\\secret\\stack"),
+    "错误码：PARENT_TASK_VALUATION_UNAVAILABLE",
+  ],
   [
     new ApiError(
       409,
@@ -2320,6 +2375,7 @@ it.each([
     await readValuation();
     const shown = JSON.stringify(renderValuation());
     expect(shown).toContain(message);
+    expect(shown).not.toContain("C:\\secret\\stack");
     expect(shown).not.toContain(valuationScenario.per_share_value);
   },
 );

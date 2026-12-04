@@ -770,7 +770,20 @@ def register_parent_cash_history_routes(api: FastAPI, *, project, sessions, port
             binding = dict(path=path.relative_to(task_root).as_posix(),
                            sha256=sha256(path.read_bytes()).hexdigest())
             now = datetime.now(timezone.utc)
-            result = replay_parent_cash_task_receipt(root=task_root, receipt_binding=binding, now=now)
+            archive_read_mode = None
+            try:
+                result = replay_parent_cash_task_receipt(root=task_root, receipt_binding=binding, now=now)
+            except ValueError as exc:
+                if (task_root != code_root
+                        or str(exc) != "PARENT_TASK_RECEIPT_OR_IMPLEMENTATION_CHANGED"):
+                    raise
+                from ...application.research.parent_cash_archive_read_v1 import (
+                    recompute_archive_with_current_implementation,
+                )
+                result = recompute_archive_with_current_implementation(
+                    root=task_root, receipt_binding=binding, now=now,
+                    expected_shared_budget_root=Path(root).resolve())
+                archive_read_mode = "CURRENT_IMPLEMENTATION_RECOMPUTE_MATCHES_ARCHIVE"
             if (result["symbol"] != symbol or result["provenance"]["task_id"] != task_id
                     or result["action"] != "no_order" or result["formal_eligibility"] is not False
                     or result["main_range_adopted"] is not False):
@@ -799,7 +812,12 @@ def register_parent_cash_history_routes(api: FastAPI, *, project, sessions, port
                          for name in ("bear", "base", "bull")}
             alignment = _align_verified_parent_cash_task(
                 root=task_root, receipt_binding=binding, result=result, now=now)
-            if result.get("adoptable_valuation") is False:
+            if archive_read_mode:
+                alignment = dict(alignment, status="ARCHIVE_READ_ONLY_NOT_CURRENT_CANDIDATE",
+                    reason_codes=list(dict.fromkeys([
+                        *alignment["reason_codes"], "ARCHIVE_READ_ONLY_NOT_CURRENT_CANDIDATE"])))
+                comparison_quote = None
+            elif result.get("adoptable_valuation") is False:
                 alignment = dict(alignment, status="RESEARCH_RANGE_NOT_ADOPTED", reason_codes=list(dict.fromkeys(
                     [*alignment["reason_codes"], "RESEARCH_RANGE_NOT_ADOPTED"])))
                 comparison_quote = None
@@ -812,7 +830,8 @@ def register_parent_cash_history_routes(api: FastAPI, *, project, sessions, port
                 scenarios=scenarios, receipt_sha256=binding["sha256"],
                 input_descriptor_sha256=result["input_descriptor_sha256"], action="no_order",
                 formal_eligibility=False, current_comparable=comparison_quote is not None,
-                condition_price=None, **{key: result[key] for key in ("adoptable_valuation", "annual_input_limitations")
+                condition_price=None, **({"read_mode": archive_read_mode} if archive_read_mode else {}),
+                **{key: result[key] for key in ("adoptable_valuation", "annual_input_limitations")
                                          if key in result}))
         except (ValueError, TypeError, KeyError, OSError, ArithmeticError):
             return reply(dict(status="PARENT_TASK_VALUATION_UNAVAILABLE", action="no_order"), 422)

@@ -639,6 +639,36 @@ export function ArchitectureView({ strategy }: { strategy: StrategyKey }) {
         <Link to="/strategy/value">价值研究工作台</Link>
       </nav>
       {strategy === "value" && (
+        <Card title="本轮产品收敛 · 2026-12-04人工维护">
+          <p>
+            固定伊利与泸州老窖核对候选、研究任务、三情景及价格复核；不扩公司，不把局部交付写成11模块全部完成。
+          </p>
+          <ul>
+            <li>
+              G1：公司页直接打开任务与历史；已消费的三情景假设、反证与现金账分别展示。
+            </li>
+            <li>
+              D1/G2：实际任务、预留和结算可查；只读归档不能续跑，读取与刷新不启动模型。
+            </li>
+            <li>
+              E2/F1：条件计算与正式主区间分开；历史回执按可验证的实现消费，不能因任务成功就认定估值可用。
+            </li>
+            <li>
+              D2/F2：零终值分配、未证融资、股本连续性、期间分配及材料性复核仍分别限制结论，不自动补齐或批准。
+            </li>
+          </ul>
+          <Space wrap>
+            <Link to="/decisions/600887?strategy=value">
+              伊利：条件估值与具体比价缺口
+            </Link>
+            <Link to="/decisions/000568?strategy=value">
+              泸州老窖：研究任务与历史回执
+            </Link>
+          </Space>
+          <p>此处是交付说明；实时状态与证据以下方运行面板及公司页为准。</p>
+        </Card>
+      )}
+      {strategy === "value" && (
         <details className="architecture-source">
           <summary>历史研究复核记录 · {deliveryReviewMeta.reviewedAt}</summary>
           <p>
