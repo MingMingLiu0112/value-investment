@@ -592,3 +592,15 @@ it("shows source-verified research judgment before account workflow only for the
   html = renderToStaticMarkup(<DecisionDetail />);
   expect(html).not.toContain("压力情景不能作为可靠合理价");
 });
+
+it("exposes public research navigation without mounting paid research on first read", () => {
+  state.data = {
+    decision: { id: "600887", symbol: "600887", strategy: "CORE_VALUE" },
+  };
+  const html = renderToStaticMarkup(<DecisionDetail />);
+  expect(html).toContain('aria-label="公司研究步骤"');
+  expect(html).toContain('href="#company-valuation"');
+  expect(html).toContain("研究任务与历史");
+  expect(html).not.toContain("从零新建研究（使用当日模型预算）");
+  expect(html).not.toMatch(/<details[^>]*id="operating-research"[^>]*\bopen/);
+});

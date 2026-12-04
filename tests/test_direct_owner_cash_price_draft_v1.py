@@ -154,3 +154,97 @@ def test_not_ready_valuation_rejected(inputs):
     from dataclasses import replace
     inputs["valuation"] = replace(valuation(), status="not_ready")
     assert "VALUATION_NOT_READY_OR_BLOCKED" in adapter.draft_direct_owner_cash_price(**inputs)["reason_codes"]
+
+
+
+@pytest.mark.parametrize("fault", [None, "failed_check", "wrong_candidate", "expired", "policy_tampered",
+                                  "unready_valuation", "blocked_valuation", "changed_scenario",
+                                  "check_reason", "alignment_reason", "bridge_reason", "bridge_symbol",
+                                  "bridge_date", "quote_date", "quote_amount", "quote_stale", "validity_reason"])
+def test_successor_policy_requires_exact_f2_and_explicit_bound_rules(tmp_path, inputs, fault):
+    from datetime import datetime, timezone
+    from hashlib import sha256
+
+    from value_investment_agent.research_artifact_codecs import ValuationResultCodec
+
+    from value_investment_agent.application.product.parent_owner_distribution_successor_view_v2 import (
+        read_aligned_owner_distribution_price,
+    )
+    from value_investment_agent.application.research.pending_candidate_alignment import CHECK_IDS, CONFIG_DIRECTORY
+
+    def write(name, data):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(data).encode()
+        path.write_bytes(raw)
+        return dict(path=name, sha256=sha256(raw).hexdigest())
+
+    now = datetime(2026, 11, 16, tzinfo=timezone.utc)
+    candidate = write("candidate.json", {"fixture": "TEST_ONLY"})
+    descriptor = "a" * 64
+    view = dict(receipt_binding=candidate, input_descriptor_sha256=descriptor,
+                symbol="000568", research_case={"research_version": "TEST_ONLY_R1"},
+                valuation=ValuationResultCodec().to_payload(valuation()),
+                scenario_valuations=dict(bear="10", base="20", bull="30"))
+    if fault == "unready_valuation":
+        view["valuation"]["status"] = "not_ready"
+    if fault == "blocked_valuation":
+        view["valuation"]["blockers"] = ["TEST_ONLY economic input expired"]
+    if fault == "changed_scenario":
+        view["scenario_valuations"]["bear"] = "11"
+    rule = deepcopy(inputs["rule_config"])
+    if fault == "expired":
+        rule["effective_through"] = "2026-11-15"
+    policy = write("policy.json", dict(schema_version="owner-distribution-price-policy-input-v1",
+        action="no_order", candidate_binding=candidate if fault != "wrong_candidate" else {},
+        input_descriptor_sha256=descriptor, rule_config=rule))
+    config = write(f"{CONFIG_DIRECTORY}/{candidate['sha256']}.json", dict(price_policy_binding=policy))
+    checks = [dict(id=key, status="PASS", reason_codes=[]) for key in CHECK_IDS]
+    if fault == "failed_check":
+        checks[1]["status"] = "BLOCKED"
+    if fault == "policy_tampered":
+        (tmp_path / policy["path"]).write_text("{}", encoding="utf-8")
+    from value_investment_agent.model_validity import ModelValidity
+    from value_investment_agent.price_bridge import bridge_with_quote
+    from value_investment_agent.quote_snapshot import QuoteSnapshot
+    valid = ModelValidity(model_id="TEST_ONLY_V1", symbol="000568",
+        model_as_of=date(2025,12,31), valid_from=date(2025,12,31),
+        last_material_event_check=now.date(), financial_statement_changed=False,
+        capital_structure_changed=False, material_event_found=False, status="VALID",
+        blockers=[], evidence_refs=[{"id":"TEST_ONLY_validity"}])
+    quoted = QuoteSnapshot("000568", now.date(), Decimal("15"), "verified_close",
+                           [{"id":"TEST_ONLY_quote", "sha256":"b" * 64}])
+    bridge = bridge_with_quote(valuation(), valid, quoted)
+    alignment = dict(status="ALIGNED_FOR_RESEARCH_COMPARISON", candidate_binding=candidate,
+        input_descriptor_sha256=descriptor, evaluated_at=now.isoformat(), action="no_order",
+        formal_eligibility=False, currentpricecomparison=True, checks=checks,
+        price_bridge=json.loads(bridge.to_json()), quote_date="2026-11-16",
+        valuation_date="2025-12-31", reason_codes=[], model_validity=json.loads(valid.to_json()),
+        quote=dict(status="QUALIFIED", current_price="15", quote_date="2026-11-16",
+                   latest_completed_session="2026-11-16", reason_codes=[]),
+        evidence_bindings=[candidate, config])
+    mutations = {
+        "check_reason": lambda: checks[0]["reason_codes"].append("TEST_ONLY_missing"),
+        "alignment_reason": lambda: alignment["reason_codes"].append("TEST_ONLY_missing"),
+        "bridge_reason": lambda: alignment["price_bridge"]["blockers"].append("TEST_ONLY_missing"),
+        "bridge_symbol": lambda: alignment["price_bridge"].update(symbol="600887"),
+        "bridge_date": lambda: alignment["price_bridge"].update(quote_date="2026-11-15"),
+        "quote_date": lambda: alignment["quote"].update(quote_date="2026-11-15"),
+        "quote_amount": lambda: alignment["quote"].update(current_price="16"),
+        "quote_stale": lambda: alignment["quote"].update(latest_completed_session="2026-11-17"),
+        "validity_reason": lambda: alignment["model_validity"]["blockers"].append("TEST_ONLY_missing"),
+    }
+    if fault in mutations:
+        mutations[fault]()
+    result = read_aligned_owner_distribution_price(root=tmp_path, view=view, alignment=alignment, now=now)
+    assert result["action"] == "no_order"
+    if fault is None:
+        assert result["status"] == "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT"
+        assert result["approved"] is False and result["registered"] is False
+        assert result["candidate_binding"] == candidate and result["policy_binding"] == policy
+    else:
+        assert result["status"] in {"BLOCKED", "REJECTED"} and not result.get("draft_prices")
+        if fault in {"unready_valuation", "blocked_valuation"}:
+            assert "VALUATION_NOT_READY_OR_BLOCKED" in result["reason_codes"]
+        if fault == "changed_scenario":
+            assert "VALUATION_PLAN_MISMATCH:bear" in result["reason_codes"]

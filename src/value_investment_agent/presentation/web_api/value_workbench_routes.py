@@ -238,10 +238,15 @@ def _companies(project):
     """Registration discovery only: do not open/revalidate the registered research."""
     registered = {}
     sources = []
-    for name, schema, field in (
+    from ...application.product.first_research_input_view_v1 import REGISTRY, SCHEMA
+
+    registries = [
         ('config/current-research-drafts.json', 'current-research-drafts-v1', 'pending_candidates'),
         ('config/current-operating-research-sources-v1.json', 'current-operating-research-sources-v1', 'cases'),
-    ):
+    ]
+    if (project / REGISTRY).exists():
+        registries.append((REGISTRY, SCHEMA, 'cases'))
+    for name, schema, field in registries:
         try:
             path = require_inside(project, project / name, 'public company registry')
             if path.stat().st_size > 2_000_000:
@@ -267,6 +272,55 @@ def _companies(project):
                 registered.setdefault(symbol, []).append(binding)
         except (ValueError, OSError, KeyError, TypeError) as error:
             sources.append(dict(path=name, status='UNASSESSABLE', reason=str(error),
+                                error_type=type(error).__name__))
+    # A source-bound V3 task may be registered before a company has a
+    # published research case. Enumerate its active input without claiming
+    # that the task, its economics, or its valuation has passed review.
+    task_registry = project / 'config/parent-cash-task-case-bindings-v1.json'
+    if task_registry.is_file():
+        try:
+            raw = task_registry.read_bytes()
+            if len(raw) > 2_000_000:
+                raise ValueError('COMPANY_TASK_REGISTRY_TOO_LARGE')
+            value = json.loads(raw, object_pairs_hook=_unique_json)
+            entries = value.get('specs')
+            active = value.get('active_spec_by_symbol')
+            if (value.get('schema_version') != 'parent-cash-task-case-bindings-v1'
+                    or not isinstance(entries, dict) or not isinstance(active, dict)):
+                raise ValueError('COMPANY_TASK_REGISTRY_SCHEMA_INVALID')
+            from .live_operating_research_routes import resolve_research_task_root
+            task_root = resolve_research_task_root(project)
+            symbols = []
+            for symbol, key in active.items():
+                _symbol(symbol)
+                if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key):
+                    raise ValueError('COMPANY_TASK_ACTIVE_BINDING_INVALID')
+                entry = entries.get(key)
+                binding = entry.get('spec_binding') if isinstance(entry, dict) else None
+                if (not isinstance(entry, dict) or entry.get('symbol') != symbol or not isinstance(binding, dict)
+                        or set(binding) != {'path', 'sha256'} or binding['sha256'] != key):
+                    raise ValueError('COMPANY_TASK_ACTIVE_BINDING_INVALID')
+                path = require_inside(task_root / 'runtime', task_root / binding['path'],
+                                      'company task spec')
+                spec_raw = path.read_bytes()
+                if sha256(spec_raw).hexdigest() != key:
+                    raise ValueError('COMPANY_TASK_SPEC_HASH_CHANGED')
+                spec = json.loads(spec_raw, object_pairs_hook=_unique_json)
+                if (spec.get('symbol') != symbol or spec.get('action') != 'no_order'
+                        or spec.get('model_applicable') is not True):
+                    raise ValueError('COMPANY_TASK_SPEC_SCOPE_INVALID')
+                symbols.append(symbol)
+            if task_registry.read_bytes() != raw:
+                raise ValueError('COMPANY_TASK_REGISTRY_CHANGED_DURING_READ')
+            registry_binding = dict(path='config/parent-cash-task-case-bindings-v1.json',
+                                    sha256=sha256(raw).hexdigest())
+            sources.append(dict(status='REGISTRY_ENUMERATED_NOT_RESEARCH_VERIFIED',
+                                binding=registry_binding))
+            for symbol in symbols:
+                registered.setdefault(symbol, []).append(registry_binding)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            sources.append(dict(path='config/parent-cash-task-case-bindings-v1.json',
+                                status='UNASSESSABLE', reason=str(error),
                                 error_type=type(error).__name__))
     failed = sum(row['status'] == 'UNASSESSABLE' for row in sources)
     return dict(action='no_order', formal_eligibility=False,

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Alert, Button, Card, Select } from "antd";
 import { Link } from "@umijs/max";
 import {
@@ -8,6 +8,9 @@ import {
 } from "../services/api";
 import { useApi } from "../hooks/useApi";
 import { taskFailure } from "./TransparentTaskControls";
+import { valuationObservation } from "../services/valuationObservation";
+import type { IndustryBoard } from "../types/industryBoard";
+import type { Snapshot } from "../types/valuationObservatory";
 
 const modules = [
   ["A", "evidence"],
@@ -21,13 +24,20 @@ const modules = [
   ["G1", "decision"],
 ] as const;
 
-export function RuntimeResults({ data }: { data: ValueWorkbenchResponse }) {
+export function RuntimeResults({
+  data,
+  e1,
+}: {
+  data: ValueWorkbenchResponse;
+  e1?: ReactNode;
+}) {
   return (
     <>
       <p>
         以下为本次请求实际读取并核验的产物，不是模块工程完成率，也不证明今日执行过扫描。历史期间以原生结果为准。
       </p>
       {modules.map(([id, sectionId]) => {
+        if (id === "E1" && e1) return <div key={id}>{e1}</div>;
         const section = data.sections.find((s) => s.id === sectionId);
         return (
           <details key={id}>
@@ -58,11 +68,59 @@ export function RuntimeResults({ data }: { data: ValueWorkbenchResponse }) {
 }
 
 function CompanyRuntime({ symbol }: { symbol: string }) {
+  const [peBoard, setPeBoard] = useState<IndustryBoard>();
+  const [peOverview, setPeOverview] = useState<Snapshot>();
+  const [peError, setPeError] = useState("");
+  useEffect(() => {
+    const c = new AbortController();
+    Promise.all([
+      valuationObservation.board(8, c.signal),
+      valuationObservation.overview(c.signal),
+    ])
+      .then(([board, overview]) => {
+        if (!c.signal.aborted) {
+          setPeBoard(board);
+          setPeOverview(overview);
+        }
+      })
+      .catch((error) => {
+        if (!c.signal.aborted) setPeError(String(error));
+      });
+    return () => c.abort();
+  }, []);
+  const peStock = peBoard?.tiles
+    .flatMap((tile) => tile.representatives)
+    .find((stock) => stock.entity_id.endsWith(`:${symbol}`));
   const loadFirst = useCallback(
     (signal: AbortSignal) => api.firstResearchInput(symbol, signal),
     [symbol],
   );
   const first = useApi(loadFirst);
+  const e1 = (
+    <details>
+      <summary>
+        E1 · 当前注册首编与后继版本 ·{" "}
+        {first.loading
+          ? "读取中"
+          : first.error
+            ? "读取失败"
+            : first.data?.successor_update?.status || "无后继记录"}
+      </summary>
+      {first.loading && <p>正在核验当前注册回执及后继链。</p>}
+      {first.error && <p>当前首编接口读取失败；不显示旧成功结果。</p>}
+      {!first.loading && !first.error && first.data && (
+        <>
+          <p>
+            当前首编：{first.data.status}；后继：
+            {first.data.successor_update?.status || "未返回后继记录"}
+          </p>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {JSON.stringify(first.data, null, 2)}
+          </pre>
+        </>
+      )}
+    </details>
+  );
   const load = useCallback(
     (signal: AbortSignal) => api.valueWorkbench(symbol, signal),
     [symbol],
@@ -96,7 +154,67 @@ function CompanyRuntime({ symbol }: { symbol: string }) {
   };
   return (
     <>
-      <Button onClick={result.retry} disabled={result.loading}>
+      <section aria-label="PE观察运行与研究版本">
+        <h3>PE观察运行与研究版本</h3>
+        {peError && <p role="alert">PE已发布快照读取失败：{peError}</p>}
+        {!peBoard && !peError && <p>读取已有快照与任务，不启动更新。</p>}
+        {peBoard && (
+          <>
+            <p>
+              已发布快照 {peBoard.snapshot_id ?? "无"} · 观察日{" "}
+              {peBoard.as_of_trade_date ?? "未知"} · 最近任务{" "}
+              {peOverview?.latest_task?.task_id ?? "无"} /{" "}
+              {peOverview?.latest_task?.status ?? "无"}
+            </p>
+            <p>
+              本次仅读取缓存。个股：处理{" "}
+              {peBoard.coverage?.stocks?.target ?? "未知"}、有曲线{" "}
+              {peBoard.coverage?.stocks?.with_curve ?? "未知"}、统计达标{" "}
+              {peBoard.coverage?.stocks?.reference_valid ?? "未知"}； 完整行业：
+              {peBoard.coverage?.industries?.reference_valid ?? "未知"}/
+              {peBoard.coverage?.industries?.target ?? "未知"}； 指数：
+              {peBoard.coverage?.indices?.reference_valid ?? "未知"}/
+              {peBoard.coverage?.indices?.target ?? "未知"}。
+            </p>
+            {peOverview?.latest_task?.status === "FAILED" && (
+              <Alert
+                type="warning"
+                message={`最近更新失败：${peOverview.latest_task.error_detail || "原因未返回"}。展示的仍是上次发布快照；不能作当前高低位提醒。`}
+              />
+            )}
+            {peOverview?.latest_task?.latest_published_snapshot_id &&
+              peOverview.latest_task.latest_published_snapshot_id !==
+                peBoard.snapshot_id && (
+                <p role="alert">
+                  最近任务发布的快照与当前展示快照不同，请分别核对。
+                </p>
+              )}
+            <p>
+              {peStock
+                ? `${symbol}：PE ${peStock.pe_ttm ?? peStock.current_pe ?? "未知"}；8年分位 ${peStock.percentile ?? "未知"}%；适用性 ${peStock.applicability?.summary ?? "待核"}。`
+                : `${symbol} 不在固定35股观察范围；原研究入口仍可使用。`}
+            </p>
+            {peStock && peBoard.snapshot_id && (
+              <Link
+                to={`/decisions/${symbol}?strategy=value&pe_snapshot=${encodeURIComponent(peBoard.snapshot_id)}&pe_window=8`}
+              >
+                查看同快照公司研究
+              </Link>
+            )}
+            <p>
+              PE仅是独立研究观察；当前运行记录尚不能证明 B、C、D2、F1、F2
+              消费了这份快照。
+            </p>
+          </>
+        )}
+      </section>
+      <Button
+        onClick={() => {
+          result.retry();
+          first.retry();
+        }}
+        disabled={result.loading || first.loading}
+      >
         重新核验公开产物
       </Button>
       <Link to={`/decisions/${symbol}?strategy=value`}>
@@ -113,24 +231,9 @@ function CompanyRuntime({ symbol }: { symbol: string }) {
         />
       )}
       {!result.loading && !result.error && result.data && (
-        <RuntimeResults data={result.data} />
+        <RuntimeResults data={result.data} e1={e1} />
       )}
-      <details>
-        <summary>E1 → E2/F1/F2 · 当前注册首编与后继版本消费</summary>
-        {first.loading && <p>正在核验当前注册回执及后继链。</p>}
-        {first.error && <p>当前首编接口读取失败；不显示旧成功结果。</p>}
-        {!first.loading && !first.error && first.data && (
-          <>
-            <p>
-              当前首编：{first.data.status}；后继：
-              {first.data.successor_update?.status || "未返回后继记录"}
-            </p>
-            <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-              {JSON.stringify(first.data, null, 2)}
-            </pre>
-          </>
-        )}
-      </details>
+      {(result.loading || result.error || !result.data) && e1}
       <h3>D1 / D2 / G2 · 实际持久任务</h3>
       <p>
         仅在点击后读取现有任务服务；需要本机研究授权，不读取私人持仓。任务执行成功与经济输入可用分开判断。
