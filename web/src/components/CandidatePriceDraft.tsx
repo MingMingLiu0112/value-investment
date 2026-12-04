@@ -317,8 +317,39 @@ export function ParentFinancingSchedule({ value }: { value: unknown }) {
               ))}
           </ul>
         )}
+      {object(value.policy_coverage) &&
+        object(value.policy_coverage.disclosure_matching) &&
+        value.policy_coverage.disclosure_matching.status ===
+          "BOUND_DISCLOSURE_COMPARISON_NOT_CASH_ADOPTION" &&
+        Array.isArray(value.policy_coverage.disclosure_matching.issues) && (
+          <details>
+            <summary>已绑定本版研究的发行原件</summary>
+            <p>
+              下列发行仅核对原预测的披露覆盖，不另加进借款现金，也不证明实际到账。
+            </p>
+            <ul>
+              {value.policy_coverage.disclosure_matching.issues
+                .filter(
+                  (issue: unknown) =>
+                    object(issue) &&
+                    typeof issue.code === "string" &&
+                    dateText(issue.interest_start) &&
+                    dateText(issue.maturity) &&
+                    amountText(issue.disclosed_gross_amount_cny),
+                )
+                .map((issue: Record<string, unknown>) => (
+                  <li key={String(issue.code)}>
+                    {String(issue.code)}：起息 {String(issue.interest_start)}，
+                    到期 {String(issue.maturity)}，披露发行金额
+                    {formatMoney(String(issue.disclosed_gross_amount_cny))} 元。
+                    <AlignmentEvidence value={issue.sources} />
+                  </li>
+                ))}
+            </ul>
+          </details>
+        )}
       <p>
-        发行金额不是实际到账；差额为零也不证明完整融资或偿债已核验。后续实际收付、剩余债务和续借条件待核验。
+        超出披露的部分是待验证融资假设，不是已确定资金缺口。发行金额不是实际到账；差额为零也不证明完整融资或偿债已核验。后续实际收付、剩余债务和续借条件待核验。
       </p>
     </section>
   );
@@ -1351,6 +1382,42 @@ function CheckReconciliation({
         ledger.cash_only_v3_proof.action === "no_order" && (
           <section aria-label="除息权益与实际到账分开核验">
             <h6>比价口径：除息权益</h6>
+            {object(
+              ledger.cash_only_v3_proof.native_capital_event_classification,
+            ) &&
+              Array.isArray(
+                ledger.cash_only_v3_proof.native_capital_event_classification
+                  .classified,
+              ) && (
+                <details>
+                  <summary>已接入的原生股本事项分类</summary>
+                  <p>
+                    逐项分类不代表整个期间股本连续性通过；未识别事项仍阻断。
+                  </p>
+                  <ul>
+                    {ledger.cash_only_v3_proof.native_capital_event_classification.classified
+                      .filter(
+                        (row: unknown) =>
+                          object(row) &&
+                          typeof row.announcement_id === "string" &&
+                          [
+                            "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE",
+                            "ISSUER_CONFIRMED_RESTRICTED_SHARE_UNLOCK",
+                          ].includes(String(row.classification)),
+                      )
+                      .map((row: Record<string, unknown>) => (
+                        <li key={String(row.announcement_id)}>
+                          公告 {String(row.announcement_id)}：
+                          {row.classification ===
+                          "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE"
+                            ? "二级市场购买，本事项不发行或注销股份"
+                            : "发行人确认解限售，本事项总股数不变"}
+                          <AlignmentEvidence value={[row.evidence_binding]} />
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              )}
             <p>
               {ledger.cash_only_v3_proof.status === "ENTITLEMENT_BASIS_VERIFIED"
                 ? "除息权益与模型内含已核验；当前比较仍须通过股本、事件和模型检查。"

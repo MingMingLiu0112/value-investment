@@ -245,3 +245,81 @@ def test_partial_unknown_source_cannot_imply_no_financial_effect(known_type):
     assert item["announcement_id"] == event["announcement_id"]
     assert item["verified_source_bindings"] == [event["facts"][0]["binding"]]
     assert item["unresolved"] == event["unresolved"]
+
+
+@pytest.mark.parametrize("kind", ["purchase", "unlock", "planned", "partial", "multi", "wrong_hash", "wrong_title", "row_title", "row_date", "cash_overlap"])
+def test_v3_capital_classification_requires_exact_single_native_original(monkeypatch, kind):
+    """TEST_ONLY adapter boundary; existing parsers have separate native tests."""
+    source = dict(path="runtime/notice.pdf", sha256="a" * 64,
+                  source_url="https://static.cninfo.com.cn/finalpage/2026-10-01/123.PDF")
+    event = dict(announcement_id="123", title="TEST_ONLY notice",
+                 published_at="2026-10-01T00:00:00+08:00",
+                 source_url=source["source_url"], evidence_refs=[source])
+    if kind == "multi":
+        event["evidence_refs"] = [source, dict(source, path="runtime/other.pdf")]
+    terms = (dict(event_type="REPORTED_SHARE_UNLOCK_NOTICE") if kind == "unlock" else
+             dict(event_type="PLAN_SECONDARY_MARKET_SHARE_PURCHASE_COMPLETED",
+                  terms=dict(issued_share_effect="NO_ISSUANCE_OR_CANCELLATION_IN_THIS_PURCHASE_EVENT")))
+    row = dict(announcement_id="123", title=event["title"], published_at=event["published_at"],
+               source_url=event["source_url"], status=("PARTIALLY_VERIFIED_SOURCE_TERMS" if kind == "partial" else
+               "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW"),
+               facts=[dict(binding={"path": source["path"], "sha256": source["sha256"]},
+                           source_url=source["source_url"], terms=terms)],
+               unresolved=[dict(reason="TEST_ONLY unresolved")] if kind == "partial" else [])
+    classification = ("ISSUER_CONFIRMED_RESTRICTED_SHARE_UNLOCK" if kind == "unlock" else
+                      "PLANNED_CANCELLATION_NO_EFFECTIVE_DATE" if kind == "planned" else
+                      "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE")
+    capital = dict(announcement_id="123", title=event["title"], published_at=event["published_at"],
+                   source_binding={"path": source["path"], "sha256": source["sha256"]},
+                   classification=classification)
+    if kind == "unlock":
+        capital.update(net_share_change="0", issued_share_effect="NO_ISSUED_SHARE_CHANGE_IN_THIS_EVENT",
+                       issuer_reported_listing_confirmation=dict(listing_date="2026-10-01"))
+    if kind == "wrong_hash":
+        capital["source_binding"]["sha256"] = "b" * 64
+    if kind == "wrong_title":
+        capital["title"] = "TEST_ONLY different notice"
+    if kind == "row_title":
+        row["title"] = "TEST_ONLY different notice"
+    if kind == "row_date":
+        row["published_at"] = "2026-09-30T00:00:00+08:00"
+    monkeypatch.setattr(service, "_operating_events", lambda *args, **kwargs: [row])
+    monkeypatch.setattr(service, "_basis_followup", lambda *args, **kwargs:
+                        dict(capital_event_classifications=[capital]))
+    result = service._v3_native_capital_event_classes(
+        dict(symbol="600887"), [dict(announcements=[event])], NOW, lambda ref: None, {},
+        datetime(2026, 10, 2, tzinfo=timezone.utc).date(), {"123"} if kind == "cash_overlap" else set())
+    assert bool(result["classified"]) is (kind in {"purchase", "unlock"})
+    assert bool(result["unresolved"]) is (kind not in {"purchase", "unlock"})
+
+
+def test_v3_financing_originals_never_classified_as_capital(real_case):
+    _, window, read = real_case
+    a, _ = analysis()
+    a["valuation_date"] = "2025-12-31"
+    window.update(scan_from="2025-12-31", scan_to="2026-12-04",
+                  announcement_count=len(window["announcements"]), coverage_status="COMPLETE",
+                  source_integrity_verified=True,
+                  observation_binding={"path": "TEST_ONLY/window.json", "sha256": "f" * 64})
+    result = service._v3_native_capital_event_classes(
+        a, [window], NOW, read, {}, datetime(2026, 12, 4, tzinfo=timezone.utc).date(), set())
+    assert result["classified"] == []
+    assert {row["announcement_id"] for row in result["unresolved"]} == set(IDS)
+
+
+def test_real_complete_window_capital_classes_only_confirmed_purchase(real_case):
+    root, _, read = real_case
+    observation_path = "runtime/f2-yili-complete-window-20261204T011240/observation.json"
+    observation = {"path": observation_path,
+                   "sha256": sha256((root / observation_path).read_bytes()).hexdigest()}
+    a, _ = analysis()
+    a.update(valuation_date="2025-12-31", event_pdf_byte_limit=128 * 1024 * 1024)
+    windows, _ = service._event_windows(root, a, [observation], NOW, read)
+    assert windows[0]["coverage_status"] == "COMPLETE"
+    assert len(windows[0]["announcements"]) == 124
+    result = service._v3_native_capital_event_classes(
+        a, windows, NOW, read, {}, datetime(2026, 12, 3, tzinfo=timezone.utc).date(), set())
+    assert [(row["announcement_id"], row["classification"]) for row in result["classified"]] == [
+        ("1225670362", "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE")]
+    assert len(result["unresolved"]) == 123
+    assert set(IDS).issubset({row["announcement_id"] for row in result["unresolved"]})

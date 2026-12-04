@@ -1298,6 +1298,18 @@ it("distinguishes reported parent financing and scheduled maturities", () => {
     policy_coverage: {
       status: "ASSUMPTIONS_REQUIRE_EVIDENCE",
       actual_cash_verified: false,
+      disclosure_matching: {
+        status: "BOUND_DISCLOSURE_COMPARISON_NOT_CASH_ADOPTION",
+        issues: [
+          {
+            code: "TEST_ONLY_SCP",
+            interest_start: "2026-10-01",
+            maturity: "2026-12-29",
+            disclosed_gross_amount_cny: "98",
+            sources: [{ path: "TEST_ONLY/issue.pdf", sha256: "a".repeat(64) }],
+          },
+        ],
+      },
       scenarios: [
         {
           scenario: "base",
@@ -1312,6 +1324,11 @@ it("distinguishes reported parent financing and scheduled maturities", () => {
   expect(html).toContain("2026-12-29 合同到期本金");
   expect(html).toContain("超出已披露发行金额的融资假设");
   expect(html).toContain("10.4");
+  expect(html).toContain("已绑定本版研究的发行原件");
+  expect(html).toContain("TEST_ONLY_SCP");
+  expect(html).toContain("TEST_ONLY/issue.pdf");
+  expect(html).toContain("不另加进借款现金");
+  expect(html).toContain("不是已确定资金缺口");
   expect(html).toContain("差额为零也不证明完整融资");
   expect(html).toContain("后续实际收付、剩余债务和续借条件待核验");
   expect(

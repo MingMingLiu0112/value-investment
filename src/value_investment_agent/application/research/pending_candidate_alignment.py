@@ -852,6 +852,72 @@ def _cash_only_retained_window(root, analysis, windows, start, end, now, read):
 _CASH_ONLY_V3 = "pending-candidate-basis-reconciliation-v3-entitlement-only"
 
 
+def _v3_native_capital_event_classes(analysis, windows, now, read, cache, end, cash_ids):
+    """Classify two zero-issued-share events, never certify the whole window."""
+    from ...quote_sessions import CHINA
+
+    events = _operating_events(analysis, windows, now, read, page_cache=cache)
+    followup = _basis_followup(analysis, None, {"outstanding_authorizations": []},
+                              windows, end, events)
+    by_id = {}
+    for item in followup["capital_event_classifications"]:
+        by_id.setdefault(item["announcement_id"], []).append(item)
+    classified, unresolved, seen = [], [], set()
+    for window in windows:
+        for announcement in window["announcements"]:
+            identity = announcement["announcement_id"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if identity in cash_ids:
+                if by_id.get(identity):
+                    unresolved.append(dict(announcement_id=identity, evidence_binding=None,
+                                           reason="V3_CASH_AND_CAPITAL_EVENT_ID_OVERLAP"))
+                continue
+            refs = announcement["evidence_refs"]
+            rows = [row for row in events if row["announcement_id"] == identity]
+            classes = by_id.get(identity, [])
+            reason = None
+            if len(refs) != 1 or len(rows) != 1 or len(classes) != 1:
+                reason = "V3_CAPITAL_EVENT_SINGLE_ORIGINAL_REQUIRED"
+            elif rows[0]["status"] != "SOURCE_TERMS_VERIFIED_REQUIRES_CANDIDATE_REVIEW" or rows[0]["unresolved"] or len(rows[0]["facts"]) != 1:
+                reason = "V3_CAPITAL_EVENT_SOURCE_NOT_FULLY_VERIFIED"
+            else:
+                fact, item, ref = rows[0]["facts"][0], classes[0], refs[0]
+                terms = fact["terms"]
+                published = datetime.fromisoformat(announcement["published_at"])
+                if (published.utcoffset() is None or published.astimezone(CHINA).date() > end
+                        or rows[0]["title"] != announcement["title"]
+                        or rows[0]["published_at"] != announcement["published_at"]
+                        or item["title"] != announcement["title"]
+                        or item["published_at"] != announcement["published_at"]
+                        or item["source_binding"] != {"path": ref["path"], "sha256": ref["sha256"]}
+                        or fact["binding"] != item["source_binding"]
+                        or fact["source_url"] != ref["source_url"]
+                        or rows[0]["source_url"] != announcement["source_url"]):
+                    reason = "V3_CAPITAL_EVENT_EXACT_IDENTITY_MISMATCH"
+                elif (item["classification"] == "EXISTING_SHARE_TRANSACTION_NO_ISSUED_SHARE_CHANGE"
+                        and terms.get("event_type") == "PLAN_SECONDARY_MARKET_SHARE_PURCHASE_COMPLETED"
+                        and (terms.get("terms") or {}).get("issued_share_effect") == "NO_ISSUANCE_OR_CANCELLATION_IN_THIS_PURCHASE_EVENT"):
+                    pass
+                elif (item["classification"] == "ISSUER_CONFIRMED_RESTRICTED_SHARE_UNLOCK"
+                        and terms.get("event_type") == "REPORTED_SHARE_UNLOCK_NOTICE"
+                        and item.get("net_share_change") == "0"
+                        and item.get("issuer_reported_listing_confirmation")
+                        and item.get("issued_share_effect") == "NO_ISSUED_SHARE_CHANGE_IN_THIS_EVENT"):
+                    pass
+                else:
+                    reason = "V3_CAPITAL_EVENT_EFFECT_UNRESOLVED"
+            detail = dict(announcement_id=identity,
+                          evidence_binding={"path": refs[0]["path"], "sha256": refs[0]["sha256"]} if len(refs) == 1 else None)
+            if reason:
+                unresolved.append(dict(detail, reason=reason))
+            else:
+                classified.append(dict(detail, classification=classes[0]["classification"],
+                                       native_evidence=deepcopy(classes[0])))
+    return dict(classified=classified, unresolved=unresolved)
+
+
 def _cash_only_authenticated_materiality(root, analysis, binding, windows, now, read):
     """Retain authenticated model review; never infer capital/action facts."""
     result = dict(status="UNVERIFIED", review_binding=deepcopy(binding),
@@ -1609,7 +1675,12 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             for w in publication["windows"] for a in w["announcements"]}
         if replayed_announcements != announced:
             unsupported.append("V3_REPLAYED_ANNOUNCEMENT_IDENTITY_MISMATCH")
-        if set(replayed_announcements) != cash_ids:
+        capital_classification = _v3_native_capital_event_classes(
+            analysis, publication["windows"], now, read, cache, end, cash_ids)
+        capital_ids = {row["announcement_id"] for row in capital_classification["classified"]}
+        if (capital_classification["unresolved"]
+                or len(capital_ids) != len(capital_classification["classified"])
+                or set(replayed_announcements) != cash_ids | capital_ids):
             unsupported.append("V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED")
         matched_ids = [r["matched_ledger_ids"][0] for r in observed_cash
             if r["status"] in {"MATCHED", "ENTITLEMENT_MATCHED_PAYMENT_UNRESOLVED"}
@@ -1646,7 +1717,8 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             discharged.add("OPENING_PENDING_SCHEMES_AND_EFFECTIVE_ACTION_CHAIN_INCOMPLETE")
         if ((entitlement_closed and publication["status"] == "VERIFIED"
                 and replayed_announcements == announced
-                and set(replayed_announcements) == cash_ids)
+                and set(replayed_announcements) == cash_ids | capital_ids
+                and not capital_classification["unresolved"])
                 or any(code in unsupported for code in (
                 "V3_COMPLETE_RETAINED_WINDOW_REQUIRED", "V3_REPLAYED_ANNOUNCEMENT_IDENTITY_MISMATCH",
                 "V3_NON_CASH_ANNOUNCEMENT_NATIVE_CLASSIFICATION_UNSUPPORTED",
@@ -1684,6 +1756,7 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             input_descriptor_sha256=analysis["input_descriptor_sha256"],
             native_period_continuity=continuity,
             authenticated_event_classification=signed,
+            native_capital_event_classification=capital_classification,
             retained_publication_window=publication,
             cash_action_matching=_cross_date_action_facts(
                 ledger_binding=ref, ledger=ledger, start=start, end=end,
@@ -2965,6 +3038,11 @@ def _load_bound_alignment(*, root, analysis, now, input_schema):
                             compare_financing_policy_coverage(
                                 schedule=checks[4]["details"]["parent_financing_schedule"],
                                 modeled=consumed.get("financing_comparison", {}).get("modeled_full_year"),
+                                candidate_context=dict(
+                                    candidate_binding=deepcopy(analysis["review_binding"]["candidate_binding"]),
+                                    input_descriptor_sha256=analysis["input_descriptor_sha256"],
+                                    financial_source_binding=deepcopy(consumed["source_binding"]),
+                                ),
                             )
                         )
                     except (KeyError, ValueError, TypeError, ArithmeticError) as error:
