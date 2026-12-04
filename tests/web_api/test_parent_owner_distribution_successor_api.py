@@ -169,6 +169,20 @@ def test_v2_api_real_bound_policy_calculation(
         assert kwargs["now"] == NOW
         # Exercise request-local cold replay sharing, while stubbing original F2 validation.
         assert alignment.replay_parent_owner_distribution_successor(**kwargs) == result
+        from decimal import Decimal
+        from datetime import date
+        from value_investment_agent.model_validity import ModelValidity
+        from value_investment_agent.price_bridge import bridge_with_quote
+        from value_investment_agent.quote_snapshot import QuoteSnapshot
+        model = ValuationResultCodec().from_payload(result["valuation"])
+        valid = ModelValidity(model_id=model.model_version, symbol="600887",
+            model_as_of=model.valuation_date, valid_from=model.valuation_date,
+            last_material_event_check=NOW.date(), financial_statement_changed=False,
+            capital_structure_changed=False, material_event_found=False, status="VALID",
+            blockers=[], evidence_refs=[{"id": "TEST_ONLY_validity"}])
+        quoted = QuoteSnapshot("600887", NOW.date(), Decimal("15"), "verified_close",
+            [{"id": "TEST_ONLY_quote", "sha256": "b" * 64}])
+        bridge = bridge_with_quote(model, valid, quoted)
         return dict(
             schema_version="parent-owner-distribution-alignment-v2",
             research_artifact_kind="PARENT_OWNER_DISTRIBUTION_SUCCESSOR_RECEIPT",
@@ -177,8 +191,11 @@ def test_v2_api_real_bound_policy_calculation(
             receipt_binding=receipt, candidate_binding=receipt,
             input_descriptor_sha256=descriptor, evaluated_at=NOW.isoformat(),
             valuation_date=result["valuation"]["valuation_date"], quote_date="2026-11-18",
-            checks=[dict(id=key, status="PASS") for key in CHECK_IDS],
-            price_bridge={"bridge_status": "READY"}, evidence_bindings=[receipt, config],
+            checks=[dict(id=key, status="PASS", reason_codes=[]) for key in CHECK_IDS],
+            price_bridge=json.loads(bridge.to_json()), model_validity=json.loads(valid.to_json()),
+            quote=dict(status="QUALIFIED", current_price="15", quote_date=NOW.date().isoformat(),
+                       latest_completed_session=NOW.date().isoformat(), reason_codes=[]),
+            evidence_bindings=[receipt, config],
             reason_codes=[],
         )
 
