@@ -910,6 +910,7 @@ export function OnDemandSection({
 export default function DecisionDetail() {
   const { id = "" } = useParams<{ id: string }>();
   const [operatingSymbol, setOperatingSymbol] = useState("");
+  const [researchOpen, setResearchOpen] = useState(false);
   const requestedStrategy =
     typeof window === "undefined"
       ? null
@@ -1243,6 +1244,24 @@ export default function DecisionDetail() {
       </header>
       {valuePage && (
         <div className="workbench-surface value-tracking-modules" key={id}>
+          <nav aria-label="公司研究步骤">
+            <Space wrap>
+              <Button
+                onClick={() => {
+                  setOperatingSymbol(id);
+                  setResearchOpen(true);
+                  document
+                    .getElementById("operating-research")
+                    ?.scrollIntoView();
+                }}
+              >
+                研究任务与历史
+              </Button>
+              <a href="#company-valuation">现金、三情景与价格复核</a>
+              <a href="#company-profile">企业画像</a>
+            </Space>
+            <p>查看已有结果不产生模型费用；新建或续跑任务前会核验现有预算。</p>
+          </nav>
           <CompanyPeComparison symbol={id} />
           <details id="company-profile">
             <summary>
@@ -1252,7 +1271,9 @@ export default function DecisionDetail() {
           </details>
           <details
             id="operating-research"
+            open={researchOpen}
             onToggle={(event) => {
+              setResearchOpen(event.currentTarget.open);
               if (event.currentTarget.open) setOperatingSymbol(id);
             }}
           >
@@ -1261,8 +1282,11 @@ export default function DecisionDetail() {
             </summary>
             {operatingSymbol === id && (
               <>
-                <OperatingAssumptionDraftPanel key={id} symbol={id} />
                 <LiveOperatingResearchPanel key={"live-" + id} symbol={id} />
+                <details>
+                  <summary>已有经营草案（核对版本后使用）</summary>
+                  <OperatingAssumptionDraftPanel key={id} symbol={id} />
+                </details>
               </>
             )}
           </details>

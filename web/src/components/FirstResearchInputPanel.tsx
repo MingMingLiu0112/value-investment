@@ -721,6 +721,11 @@ function alignedPriceMatches(data: FirstResearchInputResponse): boolean {
 
 function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
   const cash = data.direct_owner_cash!;
+  const scenarioAssumptions = record(data.operating_assumptions);
+  const boundScenarios = record(scenarioAssumptions.scenarios);
+  const scenarios = Object.keys(boundScenarios).length
+    ? boundScenarios
+    : scenarioAssumptions;
   const price = cash.conditional_price;
   const alignedDraft = price?.status === "UNAPPROVED_ALIGNED_CONDITIONAL_DRAFT";
   const draftMismatch = alignedDraft && !alignedPriceMatches(data);
@@ -935,8 +940,27 @@ function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
           ))}
         </ul>
       ) : (
-        <p>未提供</p>
+        <p>逐项假设说明未提供；三情景原稿见下方。</p>
       )}
+      {(["bear", "base", "bull"] as const).map((name) => {
+        const scenario = record(scenarios[name]);
+        if (!Object.keys(scenario).length) return null;
+        return (
+          <section key={name} aria-label={`${name}经营与留存假设`}>
+            <h5>{name} 经营与留存假设（条件预测）</h5>
+            <p>
+              经营现金及支付路径见下方年度现金账；留存率原稿：
+              {supplied(scenario.forecast_retentions)}
+            </p>
+            <p>
+              权益回报率原稿：{supplied(scenario.forecast_roes)}；终端条件理由：
+              {supplied(record(scenario.terminal).rationale)}
+            </p>
+            <DetailSection title={`${name}来源绑定情景原稿`} value={scenario} />
+          </section>
+        );
+      })}
+      <Claims title="关键反证" items={data.research_case?.counter_evidence} />
       <details>
         <summary>估值、条件价与假设原稿（保留精确值）</summary>
         <pre>
@@ -944,6 +968,7 @@ function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
             valuation: data.valuation,
             conditional_price: price,
             assumptions: cash.assumptions,
+            operating_assumptions: data.operating_assumptions,
           })}
         </pre>
       </details>
@@ -996,6 +1021,29 @@ function DirectOwnerCashView({ data }: { data: FirstResearchInputResponse }) {
         <p>输入指纹：{supplied(data.input_fingerprint)}</p>
         <pre>{supplied(cash.source_refs)}</pre>
         <DetailSection title="输入来源绑定" value={data.source_bindings} />
+        <ul>
+          {data.sources?.map((source, index) => {
+            const url = officialUrl(
+              source.official_url ||
+                source.officialURL ||
+                source.source_url ||
+                source.location ||
+                source.url,
+            );
+            return (
+              <li key={index}>
+                {url ? (
+                  <a href={url} target="_blank" rel="noreferrer">
+                    {source.title || source.id || "官方来源"}
+                  </a>
+                ) : (
+                  source.title || source.id || "来源链接尚未提供"
+                )}
+                {source.sha256 ? ` · SHA-256 ${source.sha256}` : ""}
+              </li>
+            );
+          })}
+        </ul>
       </details>
     </section>
   );

@@ -196,6 +196,34 @@ function directFixture(): FirstResearchInputResponse {
   };
 }
 
+it("shows successor scenario assumptions and counter evidence when the legacy list is absent", () => {
+  const data = directFixture();
+  delete (data.direct_owner_cash as unknown as Record<string, unknown>)
+    .assumptions;
+  data.operating_assumptions = Object.fromEntries(
+    ["bear", "base", "bull"].map((name) => [
+      name,
+      {
+        forecast_retentions: [`TEST_ONLY_${name}_RETENTION_RATE`],
+        forecast_roes: [`TEST_ONLY_${name}_ROE`],
+        terminal: { rationale: `TEST_ONLY_${name}_TERMINAL_REASON` },
+      },
+    ]),
+  );
+  data.research_case = {
+    ...example().research_case!,
+    counter_evidence: [{ text: "TEST_ONLY_SUCCESSOR_COUNTER" }],
+  };
+  const html = renderToStaticMarkup(
+    <FirstResearchInputView data={data} symbol={data.symbol} />,
+  );
+  expect(html).toContain("TEST_ONLY_bear_RETENTION_RATE");
+  expect(html).toContain("TEST_ONLY_base_TERMINAL_REASON");
+  expect(html).toContain("TEST_ONLY_bull_ROE");
+  expect(html).toContain("TEST_ONLY_SUCCESSOR_COUNTER");
+  expect(html).toContain("TEST_ONLY_base_RETENTION");
+});
+
 it("shows a bound remaining-year CFO split without promoting its owner calculation to a price", () => {
   const data = directFixture();
   data.receipt_binding = {
