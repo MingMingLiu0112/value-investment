@@ -1,4 +1,5 @@
 import type React from "react";
+import { formatUnitPrice } from "../utils/format";
 import { MainValuationRevalidationPanel } from "./MainValuationRevalidationPanel";
 import { amount as researchAmount } from "./FirstResearchInputPanel";
 import { Readable } from "./LiveOperatingResearchPanel";
@@ -584,15 +585,75 @@ export function TransparentTaskResult({
       }
       const before = resultObject(data.predecessor_valuation);
       const after = resultObject(data.successor_valuation);
+      const context = resultObject(
+        (task as unknown as Record<string, unknown>).e1_review_context,
+      );
+      const contextVerified = context.status === "VERIFIED";
+      const contextText = (value: unknown): string | undefined =>
+        typeof value === "string" && value.trim()
+          ? value
+          : Array.isArray(value) &&
+              value.length > 0 &&
+              value.every((item) => typeof item === "string" && !!item.trim())
+            ? value.join("；")
+            : undefined;
+      const reason =
+        contextText(data.change_reason) ??
+        contextText(data.change_rationale) ??
+        contextText(data.revision_rationale) ??
+        (contextVerified ? contextText(context.change_reason) : undefined);
+      const counter =
+        contextText(data.counter_evidence) ??
+        contextText(data.countercase) ??
+        (contextVerified ? contextText(context.counter_evidence) : undefined);
+      const missingContext = contextVerified
+        ? "未提供"
+        : "未提供已核验的同版本复核上下文";
       body = (
         <section>
           <h4>E1 后继研究已重算，待复核</h4>
-          <p>
-            中性条件估值：{textValue(before.base_value)} →{" "}
-            {textValue(after.base_value)} 元/股
-          </p>
-          <p>{textValue(data.change_rationale)}</p>
-          <p>反证：{textValue(data.countercase)}</p>
+          {[
+            ["bear_value", "压力情景 Bear"],
+            ["base_value", "中性情景 Base"],
+            ["bull_value", "修复情景 Bull"],
+          ].map(([field, label]) => (
+            <div key={field}>
+              <p>
+                {label} 条件估值：
+                {(typeof before[field] === "number" &&
+                  Number.isFinite(before[field])) ||
+                (typeof before[field] === "string" &&
+                  before[field].trim() &&
+                  Number.isFinite(Number(before[field])))
+                  ? formatUnitPrice(before[field])
+                  : "未提供"}{" "}
+                →{" "}
+                {(typeof after[field] === "number" &&
+                  Number.isFinite(after[field])) ||
+                (typeof after[field] === "string" &&
+                  after[field].trim() &&
+                  Number.isFinite(Number(after[field])))
+                  ? formatUnitPrice(after[field])
+                  : "未提供"}{" "}
+                元/股
+              </p>
+              <details>
+                <summary>{label} 精确值</summary>
+                <p>
+                  {textValue(before[field])} → {textValue(after[field])} 元/股
+                </p>
+              </details>
+            </div>
+          ))}
+          <p>变更理由：{reason ?? missingContext}</p>
+          <p>反证：{counter ?? missingContext}</p>
+          {!contextVerified && (!reason || !counter) && (
+            <p>
+              理由或反证未核验：
+              {contextText(context.reason) ?? "未提供已核验上下文"}
+              ；不从数值变化推断原因。
+            </p>
+          )}
           <p>
             前驱指纹{" "}
             <code>{textValue(data.predecessor_input_fingerprint)}</code>

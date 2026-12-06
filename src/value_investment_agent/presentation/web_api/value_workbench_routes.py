@@ -100,6 +100,85 @@ def _task_id(value):
 def _task_read(service, task_id):
     spec, state, binding = service._load(task_id, recover=False)
     result = service._view(spec, state, binding, datetime.now(timezone.utc))
+    envelope = result.get('result')
+    sealed_update = envelope.get('result') if isinstance(envelope, dict) else None
+    needs_v1_context = (isinstance(sealed_update, dict)
+        and sealed_update.get('schema_version') == 'first-research-input-update-v1'
+        and any(not isinstance(sealed_update.get(key), str) or not sealed_update[key].strip()
+                for key in ('change_rationale', 'countercase')))
+    if (result.get('operation') == 'RECOMPILE_REGISTERED_E1'
+            and result.get('currently_consumable') is True and needs_v1_context):
+        # Presentation only: follow this sealed execution's successor, never the
+        # registered update's older fingerprint, and never mutate its result.
+        result = deepcopy(result)
+        stage = 'SEALED_RESULT'
+        try:
+            symbol = spec['symbol']
+            envelope = result['result']
+            update = envelope['result']
+            versions = {'first-research-input-update-v1': 'first-research-input-receipt-v1'}
+            if (spec['operation'] != 'RECOMPILE_REGISTERED_E1' or result.get('symbol') != symbol
+                    or envelope.get('operation') != spec['operation'] or envelope.get('action') != 'no_order'
+                    or update.get('symbol') != symbol or update.get('action') != 'no_order'
+                    or update.get('schema_version') not in versions
+                    or update.get('status') != 'SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW'):
+                raise ValueError('E1_RESULT_IDENTITY_OR_SCHEMA_INVALID')
+            chain = []
+            def read(ref, role):
+                if (not isinstance(ref, dict) or set(ref) != {'path', 'sha256'}
+                        or not isinstance(ref['path'], str) or Path(ref['path']).is_absolute()
+                        or '..' in Path(ref['path']).parts or not isinstance(ref['sha256'], str)
+                        or re.fullmatch('[0-9a-f]{64}', ref['sha256']) is None):
+                    raise ValueError('E1_EXACT_BINDING_REQUIRED')
+                path = require_inside(service.root / 'runtime', service.root / ref['path'], 'E1 context source')
+                with path.open('rb') as handle:
+                    raw = handle.read(2_000_001)
+                if len(raw) > 2_000_000:
+                    raise ValueError('E1_CONTEXT_SOURCE_TOO_LARGE')
+                if sha256(raw).hexdigest() != ref['sha256']:
+                    raise ValueError('E1_SOURCE_HASH_MISMATCH')
+                value = json.loads(raw)
+                if not isinstance(value, dict) or value.get('symbol') != symbol or value.get('action') != 'no_order':
+                    raise ValueError('E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH')
+                chain.append(dict(role=role, **deepcopy(ref)))
+                return value
+            stage = 'SUCCESSOR_RECEIPT'
+            receipt = read(update['successor_binding'], 'successor_receipt')
+            if (receipt.get('schema_version') != versions[update['schema_version']]
+                    or receipt.get('status') != 'FIRST_INPUT_COMPILED'):
+                raise ValueError('E1_RECEIPT_SCHEMA_OR_STATUS_INVALID')
+            stage = 'SUCCESSOR_SPEC'
+            successor_spec = read(receipt['spec_binding'], 'successor_spec')
+            if successor_spec.get('schema_version') != 'first-research-input-spec-v1':
+                raise ValueError('E1_SPEC_SCHEMA_INVALID')
+            stage = 'SUCCESSOR_ASSUMPTIONS'
+            assumption_ref = successor_spec['assumption_binding']
+            assumptions = read(assumption_ref, 'successor_assumptions')
+            if assumptions.get('schema_version') != 'first-research-assumptions-v1':
+                raise ValueError('E1_ASSUMPTIONS_SCHEMA_INVALID')
+            stage = 'VALUATION_EVIDENCE'
+            valuation = update['successor_valuation']
+            if (valuation.get('symbol') != symbol or not isinstance(valuation.get('evidence_refs'), list)
+                    or not any(isinstance(ref, dict) and ref.get('path') == assumption_ref['path']
+                               and ref.get('sha256') == assumption_ref['sha256']
+                               for ref in valuation['evidence_refs'])):
+                raise ValueError('E1_ASSUMPTIONS_NOT_IN_SUCCESSOR_VALUATION')
+            stage = 'CHOICE'
+            choice = assumptions['choice']
+            if not isinstance(choice, dict) or any(not isinstance(choice.get(key), str)
+                    or not choice[key].strip() for key in ('rationale', 'countercase')):
+                raise ValueError('E1_CHOICE_REASON_OR_COUNTERCASE_MISSING')
+            # Recheck the same bytes before publishing the independently derived context.
+            stage = 'SOURCE_RECHECK'
+            for ref in list(chain):
+                read({key: ref[key] for key in ('path', 'sha256')}, ref['role'])
+            result['e1_review_context'] = dict(status='VERIFIED', change_reason=choice['rationale'],
+                counter_evidence=choice['countercase'], source_bindings=chain[:3],
+                action='no_order', approval_changed=False)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
+            result['e1_review_context'] = dict(status='UNASSESSABLE',
+                reason=stage + ': ' + type(error).__name__ + ': ' + str(error),
+                action='no_order', approval_changed=False)
     if service._load(task_id, recover=False)[2] != binding:
         raise ValueError('TASK_CHANGED_DURING_PUBLIC_READ')
     return result

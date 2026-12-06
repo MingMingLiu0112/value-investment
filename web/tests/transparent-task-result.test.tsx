@@ -535,3 +535,200 @@ it("keeps absent observation basis unknown even when count semantics are provide
     expect(html).toContain("均不表示今日新发布");
   }
 });
+
+// TEST_ONLY: mirrors the sealed E1 result shape, without runtime paths or issuer data.
+function e1Fixture() {
+  return task("RECOMPILE_REGISTERED_E1", {
+    schema_version: "first-research-input-update-v1",
+    symbol: "000568",
+    status: "SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW",
+    action: "no_order",
+    approvals_created: 0,
+    formal_eligibility: false,
+    main_range_adopted: false,
+    price_admitted: false,
+    valuation_changed: true,
+    changed_input_fields: ["assumption_binding"],
+    predecessor_input_fingerprint: "TEST_ONLY_PREDECESSOR",
+    successor_input_fingerprint: "TEST_ONLY_SUCCESSOR",
+    predecessor_valuation: {
+      bear_value: "12.125",
+      base_value: "30.25",
+      bull_value: "45.5",
+    },
+    successor_valuation: {
+      bear_value: "9.625",
+      base_value: "30.25",
+      bull_value: "45.5",
+    },
+  });
+}
+function e1Context() {
+  return {
+    status: "VERIFIED",
+    source_bindings: [
+      { path: "TEST_ONLY_ASSUMPTIONS.json", sha256: "a".repeat(64) },
+    ],
+    change_reason: "TEST_ONLY_REASON",
+    counter_evidence: ["TEST_ONLY_COUNTER_A", "TEST_ONLY_COUNTER_B"],
+  };
+}
+it("renders all three sealed E1 scenarios without inventing absent reasons", () => {
+  const html = renderToStaticMarkup(
+    <TransparentTaskResult task={e1Fixture()} />,
+  );
+  for (const text of [
+    "压力情景 Bear",
+    "12.125 → 9.625",
+    "中性情景 Base",
+    "30.25 → 30.25",
+    "修复情景 Bull",
+    "45.5 → 45.5",
+    "未提供已核验的同版本复核上下文",
+    "不从数值变化推断原因",
+  ])
+    expect(html).toContain(text);
+});
+it("uses VERIFIED E1 review context from the sealed successor chain", () => {
+  const html = renderToStaticMarkup(
+    <TransparentTaskResult
+      task={{ ...e1Fixture(), e1_review_context: e1Context() } as any}
+    />,
+  );
+  for (const text of [
+    "TEST_ONLY_REASON",
+    "TEST_ONLY_COUNTER_A",
+    "TEST_ONLY_COUNTER_B",
+  ])
+    expect(html).toContain(text);
+  const scalar = renderToStaticMarkup(
+    <TransparentTaskResult
+      task={
+        {
+          ...e1Fixture(),
+          e1_review_context: {
+            ...e1Context(),
+            counter_evidence: "TEST_ONLY_SCALAR",
+          },
+        } as any
+      }
+    />,
+  );
+  expect(scalar).toContain("TEST_ONLY_SCALAR");
+});
+it("hides unverified E1 context and marks missing scenario values explicitly", () => {
+  for (const patch of [
+    { status: "UNVERIFIED" },
+    { status: "UNASSESSABLE", reason: "TEST_ONLY_BINDING_MISMATCH" },
+    { status: undefined },
+  ]) {
+    const html = renderToStaticMarkup(
+      <TransparentTaskResult
+        task={
+          {
+            ...e1Fixture(),
+            e1_review_context: { ...e1Context(), ...patch },
+          } as any
+        }
+      />,
+    );
+    expect(html).not.toContain("TEST_ONLY_REASON");
+    expect(html).not.toContain("TEST_ONLY_COUNTER_A");
+    expect(html).toContain("未提供已核验");
+  }
+  const value = e1Fixture();
+  delete (value.result!.result.successor_valuation as Record<string, unknown>)
+    .bear_value;
+  const html = renderToStaticMarkup(<TransparentTaskResult task={value} />);
+  expect(html).toContain("12.125 → 未提供");
+});
+it("does not stringify malformed context evidence into apparent research text", () => {
+  const html = renderToStaticMarkup(
+    <TransparentTaskResult
+      task={
+        {
+          ...e1Fixture(),
+          e1_review_context: {
+            ...e1Context(),
+            change_reason: {},
+            counter_evidence: [null],
+          },
+        } as any
+      }
+    />,
+  );
+  expect(html).toContain("变更理由：未提供");
+  expect(html).toContain("反证：未提供");
+  expect(html).not.toContain("[object Object]");
+});
+
+it("prioritizes sealed E1 reason and counter-evidence over supplementary context", () => {
+  const value = e1Fixture();
+  Object.assign(value.result!.result, {
+    change_rationale: "TEST_ONLY_SEALED_REASON",
+    counter_evidence: ["TEST_ONLY_SEALED_COUNTER"],
+  });
+  const html = renderToStaticMarkup(
+    <TransparentTaskResult
+      task={{ ...value, e1_review_context: e1Context() } as any}
+    />,
+  );
+  expect(html).toContain("TEST_ONLY_SEALED_REASON");
+  expect(html).toContain("TEST_ONLY_SEALED_COUNTER");
+  expect(html).not.toContain("TEST_ONLY_REASON");
+  expect(html).not.toContain("TEST_ONLY_COUNTER_A");
+});
+it("shows why E1 review context is unassessable without exposing unverified evidence", () => {
+  const html = renderToStaticMarkup(
+    <TransparentTaskResult
+      task={
+        {
+          ...e1Fixture(),
+          e1_review_context: {
+            ...e1Context(),
+            status: "UNASSESSABLE",
+            reason: "TEST_ONLY_SEALED_BINDING_MISMATCH",
+          },
+        } as any
+      }
+    />,
+  );
+  expect(html).toContain("TEST_ONLY_SEALED_BINDING_MISMATCH");
+  expect(html).toContain("理由或反证未核验");
+  expect(html).not.toContain("TEST_ONLY_REASON");
+});
+
+it("uses existing four-decimal unit-price formatting and retains exact E1 decimals only in details", () => {
+  const value = e1Fixture();
+  const before = value.result!.result.predecessor_valuation as Record<
+    string,
+    unknown
+  >;
+  const after = value.result!.result.successor_valuation as Record<
+    string,
+    unknown
+  >;
+  before.bear_value = "12.123456789012345678901234567890";
+  after.bear_value = "9.987654321098765432109876543210";
+  const snapshot = JSON.stringify(value);
+  const html = renderToStaticMarkup(<TransparentTaskResult task={value} />);
+  const visible = html.replace(/<details>[\s\S]*?<\/details>/g, "");
+  expect(visible).toContain("12.1235 → 9.9877");
+  expect(visible).not.toContain(before.bear_value);
+  expect(html).toContain(before.bear_value);
+  expect(html).toContain(after.bear_value);
+  expect(html).toContain("精确值");
+  expect(JSON.stringify(value)).toBe(snapshot);
+});
+it("does not convert missing or blank E1 values to zero in the compact display", () => {
+  for (const missing of [null, undefined, "", "   "]) {
+    const value = e1Fixture();
+    (
+      value.result!.result.successor_valuation as Record<string, unknown>
+    ).bear_value = missing;
+    const html = renderToStaticMarkup(<TransparentTaskResult task={value} />);
+    const visible = html.replace(/<details>[\s\S]*?<\/details>/g, "");
+    expect(visible).toContain("12.125 → 未提供");
+    expect(visible).not.toContain("12.125 → 0");
+  }
+});

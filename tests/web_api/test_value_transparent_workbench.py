@@ -73,6 +73,133 @@ def snapshot(root):
             for p in root.rglob('*') if p.is_file()}
 
 
+def e1_context_case(case, monkeypatch, *, damage=None, operation='RECOMPILE_REGISTERED_E1', consumable=True):
+    client, session, data, root = case
+    task_id = 'rt-' + 'e' * 32
+    def put(name, value):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(value, ensure_ascii=False).encode('utf-8')
+        path.write_bytes(raw)
+        return dict(path=name, sha256=sha256(raw).hexdigest())
+    assumptions = dict(schema_version='first-research-assumptions-v1', symbol='000568', action='no_order',
+                       choice=dict(rationale='TEST_ONLY actual successor reason', countercase='TEST_ONLY adverse case'))
+    spec = dict(schema_version='first-research-input-spec-v1', symbol='000568', action='no_order')
+    receipt = dict(schema_version='first-research-input-receipt-v1', symbol='000568',
+                   action='no_order', status='FIRST_INPUT_COMPILED')
+    if damage == 'wrong_company': assumptions['symbol'] = '600887'
+    if damage == 'spec_company': spec['symbol'] = '600887'
+    if damage == 'receipt_company': receipt['symbol'] = '600887'
+    if damage == 'action': assumptions['action'] = 'approve'
+    if damage == 'assumption_schema': assumptions['schema_version'] = 'unknown'
+    if damage == 'spec_schema': spec['schema_version'] = 'unknown'
+    if damage == 'receipt_status': receipt['status'] = 'DRAFT'
+    if damage == 'missing_choice': assumptions['choice'].pop('countercase')
+    ref = put('outside.json' if damage == 'outside_runtime' else 'runtime/e1/assumptions.json', assumptions)
+    spec['assumption_binding'] = ref
+    spec_ref = put('runtime/e1/spec.json', spec)
+    receipt['spec_binding'] = spec_ref
+    receipt_ref = put('runtime/e1/receipt.json', receipt)
+    update = dict(schema_version='first-research-input-update-v1', symbol='000568', action='no_order',
+        status='SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW', successor_binding=receipt_ref,
+        successor_input_fingerprint='TEST_ONLY-new-execution-not-old-update-fingerprint',
+        successor_valuation=dict(symbol='000568', evidence_refs=[dict(id='assumptions', **ref)]))
+    if damage in {'v2_native', 'direct_native', 'v1_native', 'v2_missing'}:
+        update['schema_version'] = {'v2_native': 'first-research-input-update-v2',
+            'v2_missing': 'first-research-input-update-v2',
+            'direct_native': 'direct-owner-cash-update-v1',
+            'v1_native': 'first-research-input-update-v1'}[damage]
+        if damage != 'v2_missing':
+            update.update(change_rationale='native reason preserved', countercase='native countercase preserved')
+        # Would fail if the supplement tried to follow this irrelevant source.
+        update['successor_binding'] = dict(path='runtime/missing.json', sha256='0' * 64)
+    if damage == 'valuation_ref': update['successor_valuation']['evidence_refs'][0]['sha256'] = '0' * 64
+    if damage in {'hash', 'spec_hash', 'receipt_hash'}:
+        altered = {'hash': ref, 'spec_hash': spec_ref, 'receipt_hash': receipt_ref}[damage]
+        (root / altered['path']).write_text('{}', encoding='utf-8')
+    sealed = dict(operation=operation, result=update, action='no_order', approval_changed=False,
+                  formal_eligibility=False, new_llm_calls=0)
+    view = dict(operation=operation, symbol='000568', currently_consumable=consumable,
+                result=sealed, status='SUCCESS', action='no_order', formal_eligibility=False)
+    head = dict(path='runtime/test-head.json', sha256='a' * 64)
+    service = SimpleNamespace(root=root,
+        _load=lambda *args, **kwargs: (dict(symbol='000568', operation=operation), {}, head),
+        _view=lambda *args: deepcopy(view))
+    monkeypatch.setattr(routes, '_task_service', lambda project: service)
+    monkeypatch.setattr(routes, '_task_read', data.actual_task_read)
+    unlock(client, session)
+    return task_id, sealed, [receipt_ref, spec_ref, ref]
+
+
+def test_e1_context_api_verified_from_actual_successor_without_changing_sealed_result(case, monkeypatch):
+    client, _, _, root = case
+    task_id, sealed, refs = e1_context_case(case, monkeypatch)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    context = value['e1_review_context']
+    assert context['status'] == 'VERIFIED'
+    assert context['change_reason'] == 'TEST_ONLY actual successor reason'
+    assert context['counter_evidence'] == 'TEST_ONLY adverse case'
+    assert [{k: ref[k] for k in ('path', 'sha256')} for ref in context['source_bindings']] == refs
+    assert value['result'] == sealed and 'change_rationale' not in value['result']['result']
+    assert context['approval_changed'] is False and context['action'] == 'no_order'
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('damage,reason', [
+    ('wrong_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('spec_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('receipt_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('action', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('hash', 'E1_SOURCE_HASH_MISMATCH'), ('spec_hash', 'E1_SOURCE_HASH_MISMATCH'),
+    ('receipt_hash', 'E1_SOURCE_HASH_MISMATCH'),
+    ('valuation_ref', 'E1_ASSUMPTIONS_NOT_IN_SUCCESSOR_VALUATION'),
+    ('assumption_schema', 'E1_ASSUMPTIONS_SCHEMA_INVALID'),
+    ('spec_schema', 'E1_SPEC_SCHEMA_INVALID'),
+    ('receipt_status', 'E1_RECEIPT_SCHEMA_OR_STATUS_INVALID'),
+    ('missing_choice', 'E1_CHOICE_REASON_OR_COUNTERCASE_MISSING'),
+    ('outside_runtime', 'E1 context source'),
+])
+def test_e1_context_api_rejects_bad_source_without_hiding_sealed_result(case, monkeypatch, damage, reason):
+    client, _, _, root = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage=damage)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert value['result'] == sealed and value['currently_consumable'] is True
+    context = value['e1_review_context']
+    assert context['status'] == 'UNASSESSABLE' and reason in context['reason']
+    assert 'change_reason' not in context and 'counter_evidence' not in context
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('operation,consumable', [('VERIFY_EVIDENCE', True), ('RECOMPILE_REGISTERED_E1', False)])
+def test_e1_context_not_added_to_unconsumable_or_other_operation(case, monkeypatch, operation, consumable):
+    client, _, _, _ = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage='hash', operation=operation, consumable=consumable)
+    value = client.get(routes.BASE + '/tasks/' + task_id).json()
+    assert 'e1_review_context' not in value and value['result'] == sealed
+
+
+@pytest.mark.parametrize('damage', ['v2_native', 'direct_native', 'v1_native', 'v2_missing'])
+def test_e1_context_only_supplements_v1_missing_native_explanation(case, monkeypatch, damage):
+    client, _, _, root = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage=damage)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200
+    value = response.json()
+    assert 'e1_review_context' not in value
+    assert value['result'] == sealed and value['currently_consumable'] is True
+    assert snapshot(root) == before
+
+
 def paginated_store(case, monkeypatch, count=25, unrelated=101):
     client, session, data, root = case
     service = SimpleNamespace(root=root, base=root / 'runtime/tasks')
