@@ -256,7 +256,7 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
   );
   const [historyOpen, setHistoryOpen] = useState<Record<string, boolean>>({});
   const [taskControlsOpen, setTaskControlsOpen] = useState<
-    Record<string, boolean>
+    Record<string, string>
   >({});
   const locked = useRef(new Set<string>());
   const historyEpoch = useRef<Record<string, number>>({});
@@ -582,11 +582,30 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
                 onClick={() =>
                   setTaskControlsOpen((current) => ({
                     ...current,
-                    [member.symbol]: !current[member.symbol],
+                    [member.symbol]:
+                      current[member.symbol] === "LONG_TERM_PUBLIC_UPDATE"
+                        ? ""
+                        : "LONG_TERM_PUBLIC_UPDATE",
                   }))
                 }
               >
-                {taskControlsOpen[member.symbol]
+                更新本公司／查看任务
+              </button>
+            </p>
+            <p>
+              <button
+                type="button"
+                onClick={() =>
+                  setTaskControlsOpen((current) => ({
+                    ...current,
+                    [member.symbol]:
+                      current[member.symbol] === "RECOMPILE_REGISTERED_E1"
+                        ? ""
+                        : "RECOMPILE_REGISTERED_E1",
+                  }))
+                }
+              >
+                {taskControlsOpen[member.symbol] === "RECOMPILE_REGISTERED_E1"
                   ? "收起重算已有修订／查看任务"
                   : "重算已有修订／查看任务"}
               </button>{" "}
@@ -595,9 +614,9 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
             </p>
             {taskControlsOpen[member.symbol] && (
               <TransparentTaskControls
-                key={member.symbol}
+                key={member.symbol + taskControlsOpen[member.symbol]}
                 symbol={member.symbol}
-                initialOperation="RECOMPILE_REGISTERED_E1"
+                initialOperation={taskControlsOpen[member.symbol]}
                 onTerminal={() => {
                   void readHistory(member.symbol).then(() =>
                     setNotice(

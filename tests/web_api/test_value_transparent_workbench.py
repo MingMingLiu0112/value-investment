@@ -733,7 +733,10 @@ def test_actual_registered_company_entry_list_not_tied_to_current_shortlist():
 def test_refresh_route_reuses_native_operation_contract(case, monkeypatch):
     from value_investment_agent.application.research import transparent_task_v1 as native
     client, session, data, root = case
-    assert routes.OPERATION_MODULES is native.OPERATION_MODULES
+    from value_investment_agent.application.research import long_term_public_task_v1 as extension
+    assert routes.OPERATION_MODULES is extension.OPERATION_MODULES
+    assert {k: routes.OPERATION_MODULES[k] for k in native.OPERATION_MODULES} == native.OPERATION_MODULES
+    assert set(routes.OPERATION_MODULES) - set(native.OPERATION_MODULES) == {'LONG_TERM_PUBLIC_UPDATE'}
     assert routes.OPERATION_MODULES['VALUE_RESEARCH_REFRESH']=='B'
     body=dict(module_id='B', operation='VALUE_RESEARCH_REFRESH',symbol='000568',
         request_key='TEST_ONLY_refresh_api',timeout_seconds=1800,

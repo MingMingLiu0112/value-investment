@@ -103,6 +103,7 @@ export const SIMULATION_FIELDS: Record<
   },
 };
 const OPERATION_LABELS: Record<string, string> = {
+  LONG_TERM_PUBLIC_UPDATE: "更新本公司公共公告",
   FRESH_PUBLIC_SCAN: "更新公开初筛",
   VALUE_RESEARCH_REFRESH: "自动筛选与研究补证",
   REPLAY_SELECTION: "重放已绑定筛选",
@@ -112,6 +113,14 @@ const OPERATION_LABELS: Record<string, string> = {
   VERIFY_EVIDENCE: "核验原件闭包",
   REVIEW_NOTE: "追加人工复核意见（非批准）",
 };
+function validScanWindow(from: unknown, to: unknown): boolean {
+  const valid = (value: unknown): value is string =>
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+  return valid(from) && valid(to) && from <= to;
+}
 export function preparedTaskPayload(
   row: PreparedWorkbenchOperation | undefined,
   options: {
@@ -127,6 +136,29 @@ export function preparedTaskPayload(
   if (!row?.enabled || !row.prepared_payload)
     throw new Error("请先读取服务端绑定；当前操作输入不可用");
   const payload = { ...row.prepared_payload };
+  if (row.operation === "LONG_TERM_PUBLIC_UPDATE") {
+    const binding = payload.previous_update_binding as Record<
+      string,
+      unknown
+    > | null;
+    if (
+      row.module_id !== "A" ||
+      payload.network_authorized !== false ||
+      !validScanWindow(payload.scan_from, payload.scan_to) ||
+      !(
+        binding === null ||
+        (binding &&
+          typeof binding.path === "string" &&
+          binding.path.trim() &&
+          typeof binding.sha256 === "string" &&
+          /^[a-f0-9]{64}$/i.test(binding.sha256))
+      )
+    )
+      throw new Error("公共公告更新绑定或扫描窗口不符，请重新读取服务端输入");
+    if (!options.network)
+      throw new Error("需明确允许本次联网更新本公司公共公告");
+    return { ...payload, network_authorized: true };
+  }
   if (
     row.operation === "FRESH_PUBLIC_SCAN" ||
     row.operation === "VALUE_RESEARCH_REFRESH"
@@ -337,6 +369,159 @@ function TaskSelectionResult({ data }: { data: Record<string, any> }) {
     </section>
   );
 }
+function PublicUpdateResult({
+  data,
+  symbol,
+}: {
+  data: Record<string, any>;
+  symbol: string;
+}) {
+  const classifications: Record<string, string> = {
+    NEW_DISCLOSURES_REVIEW_REQUIRED: "新增、变更或消失公告，需人工复核",
+    NO_NEW_DISCLOSURES: "本窗口未发现新增或变更公告",
+    BLOCKED: "公共公告更新受阻",
+  };
+  const rows = data.announcements;
+  const observationBasis =
+    typeof data.observation_basis === "string"
+      ? data.observation_basis.trim()
+      : "";
+  const newCountBasis =
+    typeof data.new_count_basis === "string" ? data.new_count_basis.trim() : "";
+  const firstObservation = observationBasis.startsWith("FIRST");
+  const missingIds =
+    data.missing_announcement_ids === undefined
+      ? []
+      : data.missing_announcement_ids;
+  const validCount = (count: unknown, change: string) =>
+    (data.classification === "BLOCKED" && count === null) ||
+    (Number.isInteger(count) &&
+      (count as number) >= 0 &&
+      count === rows.filter((row: any) => row.change === change).length);
+  const valid =
+    data.schema_version === "long-term-public-update-v1" &&
+    data.symbol === symbol &&
+    data.action === "no_order" &&
+    data.e1_recomputed === false &&
+    validScanWindow(data.scan_from, data.scan_to) &&
+    Object.prototype.hasOwnProperty.call(
+      classifications,
+      data.classification,
+    ) &&
+    typeof data.coverage_verified === "boolean" &&
+    typeof data.scope === "string" &&
+    !!data.scope.trim() &&
+    typeof data.next_action === "string" &&
+    !!data.next_action.trim() &&
+    Array.isArray(data.reason_codes) &&
+    data.reason_codes.every((v: unknown) => typeof v === "string") &&
+    Array.isArray(rows) &&
+    rows.every(
+      (row: any) =>
+        row &&
+        ["announcement_id", "title", "published_at", "source_url"].every(
+          (key) => typeof row[key] === "string" && !!row[key].trim(),
+        ) &&
+        Array.isArray(row.evidence_refs) &&
+        ["NEW", "CHANGED", "UNCHANGED"].includes(row.change),
+    ) &&
+    Array.isArray(missingIds) &&
+    missingIds.every((id: unknown) => typeof id === "string" && !!id.trim()) &&
+    validCount(data.new_count, "NEW") &&
+    validCount(data.changed_count, "CHANGED") &&
+    (data.classification !== "NO_NEW_DISCLOSURES" ||
+      (data.coverage_verified === true &&
+        data.new_count === 0 &&
+        data.changed_count === 0 &&
+        missingIds.length === 0)) &&
+    (data.classification !== "NEW_DISCLOSURES_REVIEW_REQUIRED" ||
+      data.new_count + data.changed_count > 0 ||
+      missingIds.length > 0);
+  if (!valid)
+    return (
+      <Alert
+        type="warning"
+        message="公共公告结果合同不符，不能据此判断有无新公告；请核对任务原始错误与来源。"
+      />
+    );
+  return (
+    <section aria-label="本公司公共公告更新结果">
+      <h4>{classifications[data.classification]}</h4>
+      <p>
+        扫描窗口：{data.scan_from} 至 {data.scan_to}；公告数量：{rows.length}
+        ；新增：{data.new_count === null ? "未知" : data.new_count}；变更：
+        {data.changed_count === null ? "未知" : data.changed_count}。
+      </p>
+      <p>
+        覆盖核验：
+        {data.coverage_verified ? "已核验" : "未完成，不能排除遗漏公告"}；范围：
+        {data.scope}
+      </p>
+      <p>
+        具体原因：
+        {data.reason_codes.length
+          ? data.reason_codes.join("；")
+          : "未报告失败原因"}
+      </p>
+      {(data.classification === "BLOCKED" || !data.coverage_verified) && (
+        <p>
+          影响：本次更新未能证明扫描窗口完整，不能得出无新公告结论；已有研究未自动更新。
+        </p>
+      )}
+      {missingIds.length > 0 && (
+        <p>
+          原公告消失 ID：{missingIds.join("、")}
+          ；需人工核对来源与覆盖，不能据此认定公告已撤回。
+        </p>
+      )}
+      <p>
+        {firstObservation
+          ? "首次观察窗口：NEW 表示首次观察到该公告，不代表相对历史窗口新增。"
+          : observationBasis
+            ? "比较观察窗口：NEW 表示相对已绑定比较依据首次观察到的公告。"
+            : "未提供观察依据，不能确定是否为首次窗口；NEW 仅表示首次观察到的公告。"}
+        均不表示今日新发布，发布时间以公告为准。
+      </p>
+      <p>
+        观察依据：{observationBasis || "未提供"}；新增计数依据：
+        {newCountBasis || "未提供"}。
+      </p>
+      <p>下一步：{data.next_action}</p>
+      <p>
+        无新公告不代表投资论点有效；新增或变更公告需人工复核。不自动重算
+        E1、不触发 G3、不下单；新增 LLM 调用 0。
+      </p>
+      <ul>
+        {rows.map((row: any, index: number) => {
+          let href: string | undefined;
+          try {
+            const url = new URL(row.source_url);
+            if (["https:", "http:"].includes(url.protocol)) href = url.href;
+          } catch {
+            /* Keep invalid source URLs visible as text only. */
+          }
+          return (
+            <li key={index}>
+              {row.title} · {row.announcement_id} · {row.published_at} ·{" "}
+              {row.change}{" "}
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  公告来源
+                </a>
+              ) : (
+                <span>来源链接无效：{row.source_url}</span>
+              )}
+              <details>
+                <summary>证据引用</summary>
+                <Readable value={row.evidence_refs} />
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 export function TransparentTaskResult({
   task,
   parameterLabels = SIMULATION_FIELDS,
@@ -381,6 +566,9 @@ export function TransparentTaskResult({
     );
   let body: React.ReactNode;
   switch (task.operation) {
+    case "LONG_TERM_PUBLIC_UPDATE":
+      body = <PublicUpdateResult data={data} symbol={task.symbol} />;
+      break;
     case "RECOMPILE_REGISTERED_E1": {
       if (
         data.status !== "SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW" ||
@@ -884,6 +1072,12 @@ export function TransparentTaskControls({
     )
       return;
     if (!["prepare", "list", "start"].includes(operation) && !task) return;
+    if (
+      ["retry", "resume"].includes(operation) &&
+      task?.operation === "LONG_TERM_PUBLIC_UPDATE" &&
+      !network
+    )
+      return;
     if (operation === "cancel" && !active(task)) return;
     if (operation === "resume" && !task?.resume_required) return;
     if (
@@ -900,6 +1094,7 @@ export function TransparentTaskControls({
     try {
       if (operation === "prepare") {
         setPrepared([]);
+        setNetwork(false);
         const result = await api.valueWorkbenchTaskInputs(symbol);
         if (
           result.symbol !== symbol ||
@@ -912,6 +1107,9 @@ export function TransparentTaskControls({
         if (mounted.current) {
           setPrepared(result.operations);
           if (
+            !["LONG_TERM_PUBLIC_UPDATE", "RECOMPILE_REGISTERED_E1"].includes(
+              selectedOperation,
+            ) &&
             !result.operations.some(
               (row) => row.operation === selectedOperation,
             )
@@ -987,6 +1185,7 @@ export function TransparentTaskControls({
       if (!mounted.current) return;
       selectedId.current = value.task_id;
       setTask(value);
+      if (value.operation === "LONG_TERM_PUBLIC_UPDATE") setNetwork(false);
       setHistory([]);
       setFollowing(true);
       if (!active(value)) onTerminal?.();
@@ -1015,7 +1214,10 @@ export function TransparentTaskControls({
           选择操作
           <select
             value={selectedOperation}
-            onChange={(event) => setSelectedOperation(event.target.value)}
+            onChange={(event) => {
+              setSelectedOperation(event.target.value);
+              setNetwork(false);
+            }}
           >
             {prepared.map((row) => (
               <option key={row.operation} value={row.operation}>
@@ -1032,6 +1234,23 @@ export function TransparentTaskControls({
           message="该操作的原生输入尚不可用"
           description={selected.reason || "服务端未提供所需绑定"}
         />
+      )}
+      {(selectedOperation === "LONG_TERM_PUBLIC_UPDATE" ||
+        task?.operation === "LONG_TERM_PUBLIC_UPDATE") && (
+        <section>
+          <p>
+            扫描窗口：{textValue(selected?.prepared_payload?.scan_from)} 至{" "}
+            {textValue(selected?.prepared_payload?.scan_to)}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={network}
+              onChange={(event) => setNetwork(event.target.checked)}
+            />
+            明确允许本次联网更新本公司公共公告（零LLM，不自动E1/G3）
+          </label>
+        </section>
       )}
       {["FRESH_PUBLIC_SCAN", "VALUE_RESEARCH_REFRESH"].includes(
         selectedOperation,
@@ -1186,6 +1405,7 @@ export function TransparentTaskControls({
           disabled={
             busy ||
             !task ||
+            (task.operation === "LONG_TERM_PUBLIC_UPDATE" && !network) ||
             task.retry_allowed !== true ||
             !["FAILED", "BLOCKED", "CANCELLED"].includes(task.status) ||
             !!task.resume_required
@@ -1195,7 +1415,11 @@ export function TransparentTaskControls({
           重试所选任务
         </Button>
         <Button
-          disabled={busy || !task?.resume_required}
+          disabled={
+            busy ||
+            !task?.resume_required ||
+            (task?.operation === "LONG_TERM_PUBLIC_UPDATE" && !network)
+          }
           onClick={() => perform("resume")}
         >
           恢复所选任务
@@ -1222,6 +1446,7 @@ export function TransparentTaskControls({
                 onClick={() => {
                   selectedId.current = row.task_id;
                   setTask(row);
+                  setNetwork(false);
                   setHistory([]);
                   setFollowing(true);
                   setError(undefined);

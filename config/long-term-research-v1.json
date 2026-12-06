@@ -1,1 +1,14 @@
-{"schema_version":"long-term-research-catalog-v1","action":"no_order","companies":{"600887":{"name":"伊利股份"},"000568":{"name":"泸州老窖"}}}
+{
+  "schema_version": "long-term-research-catalog-v1",
+  "action": "no_order",
+  "companies": {
+    "600887": {
+      "name": "伊利股份",
+      "public_scan_from": "2026-11-18"
+    },
+    "000568": {
+      "name": "泸州老窖",
+      "public_scan_from": "2026-10-31"
+    }
+  }
+}

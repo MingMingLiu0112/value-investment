@@ -563,3 +563,150 @@ it("defaults to bounded automatic refresh when the backend advertises it", async
     },
   });
 });
+
+const publicPayload = {
+  network_authorized: false,
+  scan_from: "2026-12-01",
+  scan_to: "2026-12-06",
+  previous_update_binding: null,
+};
+const publicRow: PreparedWorkbenchOperation = {
+  ...preparedRows()[0],
+  module_id: "A",
+  operation: "LONG_TERM_PUBLIC_UPDATE",
+  prepared_payload: publicPayload,
+  network_authorization_required: true,
+};
+const publicOptions = {
+  network: true,
+  limit: 30,
+  scenario: "bear",
+  field: "",
+  value: "",
+  rationale: "",
+  opinion: "",
+};
+it("public updates require explicit authorization and preserve the exact server window and pathsha", () => {
+  expect(() =>
+    preparedTaskPayload(publicRow, { ...publicOptions, network: false }),
+  ).toThrow("明确允许");
+  expect(preparedTaskPayload(publicRow, publicOptions)).toEqual({
+    ...publicPayload,
+    network_authorized: true,
+  });
+  const bound = {
+    ...publicRow,
+    prepared_payload: { ...publicPayload, previous_update_binding: binding },
+  };
+  expect(
+    preparedTaskPayload(bound, publicOptions).previous_update_binding,
+  ).toEqual(binding);
+  expect(publicRow.prepared_payload).toEqual(publicPayload);
+  for (const patch of [
+    { scan_from: "2026-12-07" },
+    { scan_from: "2026-02-30" },
+    { previous_update_binding: undefined },
+    { previous_update_binding: { path: "x", sha256: "bad" } },
+    { network_authorized: true },
+  ])
+    expect(() =>
+      preparedTaskPayload(
+        { ...publicRow, prepared_payload: { ...publicPayload, ...patch } },
+        publicOptions,
+      ),
+    ).toThrow("绑定");
+  expect(() =>
+    preparedTaskPayload({ ...publicRow, module_id: "B" }, publicOptions),
+  ).toThrow("绑定");
+});
+it("starts module A public update only after checking authorization, without another operation or LLM payload", async () => {
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialOperation: "LONG_TERM_PUBLIC_UPDATE",
+  });
+  calls.prepare.mockResolvedValue({
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    tasks_started: 0,
+    operations: [publicRow],
+  });
+  calls.start.mockResolvedValue(task({ operation: "LONG_TERM_PUBLIC_UPDATE" }));
+  await click("读取可执行操作与绑定");
+  expect(button("执行所选操作").props.disabled).toBe(true);
+  await button("执行所选操作").props.onClick();
+  expect(calls.start).not.toHaveBeenCalled();
+  authorize();
+  await click("执行所选操作");
+  expect(calls.start).toHaveBeenCalledTimes(1);
+  expect(calls.start.mock.calls[0][0]).toMatchObject({
+    module_id: "A",
+    operation: "LONG_TERM_PUBLIC_UPDATE",
+    symbol: "000568",
+    payload: { ...publicPayload, network_authorized: true },
+  });
+  expect(calls.start.mock.calls[0][0].payload).toEqual({
+    ...publicPayload,
+    network_authorized: true,
+  });
+});
+it("does not substitute an unavailable public update with another prepared operation", async () => {
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialOperation: "LONG_TERM_PUBLIC_UPDATE",
+  });
+  await click("读取可执行操作与绑定");
+  expect(button("执行所选操作").props.disabled).toBe(true);
+  expect(calls.start).not.toHaveBeenCalled();
+});
+
+it("requires fresh explicit public authorization before retrying a failed history task", async () => {
+  calls.list.mockResolvedValue({
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    items: [
+      task({
+        operation: "LONG_TERM_PUBLIC_UPDATE",
+        status: "FAILED",
+        retry_allowed: true,
+      }),
+    ],
+  });
+  await click("读取任务列表");
+  nodes(render())
+    .find(
+      (n) =>
+        typeof n.props.onClick === "function" &&
+        Array.isArray(n.props.children) &&
+        n.props.children.includes(ID),
+    )
+    .props.onClick();
+  expect(button("重试所选任务").props.disabled).toBe(true);
+  await button("重试所选任务").props.onClick();
+  expect(calls.control).not.toHaveBeenCalled();
+  authorize();
+  calls.control.mockResolvedValue(
+    task({ operation: "LONG_TERM_PUBLIC_UPDATE", task_id: CHILD }),
+  );
+  await click("重试所选任务");
+  expect(calls.control).toHaveBeenCalledWith(ID, "retry");
+});
+
+it("preserves catalog_binding and all prepared public payload fields without mutation", () => {
+  const payload = {
+    ...publicPayload,
+    previous_update_binding: binding,
+    catalog_binding: { path: "TEST_ONLY_CATALOG.json", sha256: "d".repeat(64) },
+  };
+  const before = JSON.stringify(payload);
+  const result = preparedTaskPayload(
+    { ...publicRow, prepared_payload: payload },
+    publicOptions,
+  );
+  expect(result).toEqual({ ...payload, network_authorized: true });
+  expect(result.catalog_binding).toBe(payload.catalog_binding);
+  expect(JSON.stringify(payload)).toBe(before);
+});

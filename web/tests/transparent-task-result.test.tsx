@@ -322,3 +322,216 @@ it("renders an unapproved E1 recompilation with distinct valuations and fingerpr
     renderToStaticMarkup(<TransparentTaskResult task={invalid} />),
   ).not.toContain("10.25 → 9.75");
 });
+
+function publicResult(patch: Record<string, unknown> = {}) {
+  return {
+    schema_version: "long-term-public-update-v1",
+    symbol: "000568",
+    scan_from: "2026-12-01",
+    scan_to: "2026-12-06",
+    classification: "NO_NEW_DISCLOSURES",
+    announcements: [],
+    new_count: 0,
+    changed_count: 0,
+    coverage_verified: true,
+    reason_codes: [],
+    next_action: "等待下次更新",
+    scope: "PUBLIC_ANNOUNCEMENTS_ONLY",
+    action: "no_order",
+    e1_recomputed: false,
+    ...patch,
+  };
+}
+function publicHtml(patch: Record<string, unknown> = {}) {
+  return renderToStaticMarkup(
+    <TransparentTaskResult
+      task={task("LONG_TERM_PUBLIC_UPDATE", publicResult(patch))}
+    />,
+  );
+}
+it("shows verified empty public windows without validating the thesis or triggering E1/G3", () => {
+  const html = publicHtml();
+  for (const text of [
+    "2026-12-01",
+    "2026-12-06",
+    "公告数量：0",
+    "无新公告不代表投资论点有效",
+    "不自动重算 E1",
+    "不触发 G3",
+  ])
+    expect(html).toContain(text);
+});
+it("shows new and changed announcements with source links and evidence", () => {
+  const html = publicHtml({
+    classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+    new_count: 1,
+    changed_count: 1,
+    announcements: ["NEW", "CHANGED"].map((change, i) => ({
+      announcement_id: String(i),
+      title: "TEST公告" + i,
+      published_at: "2026-12-05",
+      source_url: i
+        ? "javascript:alert(1)"
+        : "https://example.com/announcement.pdf",
+      evidence_refs: [{ path: "TEST_ONLY.pdf", sha256: "a".repeat(64) }],
+      change,
+    })),
+  });
+  expect(html).toContain("公告数量：2");
+  expect(html).toContain("新增：1");
+  expect(html).toContain("变更：1");
+  expect(html).toContain('href="https://example.com/announcement.pdf"');
+  expect(html).not.toContain('href="javascript:');
+  expect(html).toContain("TEST_ONLY.pdf");
+});
+it("shows blocked failure reasons, coverage impact and next action", () => {
+  const html = publicHtml({
+    classification: "BLOCKED",
+    coverage_verified: false,
+    reason_codes: ["SOURCE_TIMEOUT", "WINDOW_INCOMPLETE"],
+    next_action: "恢复来源后手动重试",
+  });
+  for (const text of [
+    "SOURCE_TIMEOUT",
+    "WINDOW_INCOMPLETE",
+    "不能得出无新公告结论",
+    "恢复来源后手动重试",
+  ])
+    expect(html).toContain(text);
+});
+it("rejects invalid public contracts and unverified empty-window claims", () => {
+  for (const patch of [
+    { schema_version: "old" },
+    { e1_recomputed: true },
+    { action: "order" },
+    { coverage_verified: false },
+    { new_count: 1 },
+    { announcements: [null] },
+    { scan_from: "2026-02-30" },
+    { reason_codes: null },
+    { classification: "toString" },
+    { classification: "NEW_DISCLOSURES_REVIEW_REQUIRED" },
+  ])
+    expect(publicHtml(patch)).toContain("公共公告结果合同不符");
+  expect(publicHtml({ symbol: "600887" })).toContain("任务输出身份");
+});
+
+it("preserves real BLOCKED null counts as unknown with failure details", () => {
+  const value = task(
+    "LONG_TERM_PUBLIC_UPDATE",
+    publicResult({
+      classification: "BLOCKED",
+      new_count: null,
+      changed_count: null,
+      coverage_verified: false,
+      reason_codes: ["SOURCE_TIMEOUT"],
+      next_action: "恢复来源后手动重试",
+    }),
+  );
+  value.status = "BLOCKED";
+  const html = renderToStaticMarkup(<TransparentTaskResult task={value} />);
+  for (const text of [
+    "新增：未知",
+    "变更：未知",
+    "SOURCE_TIMEOUT",
+    "不能得出无新公告结论",
+    "恢复来源后手动重试",
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toContain("公共公告结果合同不符");
+  expect(html).not.toContain("新增：0");
+});
+it("accepts missing-only review results with zero new and changed counts", () => {
+  const html = publicHtml({
+    classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+    missing_announcement_ids: ["TEST_MISSING_001", "TEST_MISSING_002"],
+    new_count: 0,
+    changed_count: 0,
+    coverage_verified: false,
+  });
+  for (const text of [
+    "需人工复核",
+    "原公告消失 ID",
+    "TEST_MISSING_001",
+    "TEST_MISSING_002",
+    "新增：0",
+    "变更：0",
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toContain("公共公告结果合同不符");
+});
+it("explains that NEW means first observation rather than publication today", () => {
+  expect(publicHtml()).toContain("未提供观察依据，不能确定是否为首次窗口");
+  expect(publicHtml()).toContain("均不表示今日新发布");
+});
+it("keeps null counts restricted to BLOCKED and no-change coverage strict", () => {
+  for (const patch of [
+    { new_count: null, changed_count: null },
+    {
+      classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+      new_count: null,
+      changed_count: null,
+      missing_announcement_ids: ["x"],
+    },
+    { classification: "BLOCKED", new_count: undefined },
+    { classification: "BLOCKED", new_count: -1 },
+    { classification: "BLOCKED", new_count: "0" },
+    { coverage_verified: false },
+    { coverage_verified: "true" },
+    { missing_announcement_ids: ["x"] },
+    {
+      classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+      missing_announcement_ids: [],
+    },
+    {
+      classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+      missing_announcement_ids: [null],
+    },
+    {
+      classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+      missing_announcement_ids: [" "],
+    },
+    {
+      classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+      missing_announcement_ids: "x",
+    },
+  ])
+    expect(publicHtml(patch)).toContain("公共公告结果合同不符");
+});
+
+it("recognizes FIRST-prefixed observation modes without assuming a single backend spelling", () => {
+  for (const observation_basis of [
+    "FIRST_VERIFIED_WINDOW",
+    "FIRST_OBSERVATION",
+  ]) {
+    const html = publicHtml({
+      observation_basis,
+      new_count_basis: "FIRST_OBSERVED_NOT_PUBLICATION_DATE",
+    });
+    expect(html).toContain("首次观察窗口");
+    expect(html).toContain("不代表相对历史窗口新增");
+    expect(html).toContain("均不表示今日新发布");
+    expect(html).toContain(observation_basis);
+    expect(html).toContain("FIRST_OBSERVED_NOT_PUBLICATION_DATE");
+  }
+});
+it("uses the observation basis for comparison even when the count basis starts with FIRST", () => {
+  const html = publicHtml({
+    observation_basis: "PREVIOUS_VERIFIED_WINDOW",
+    new_count_basis: "FIRST_OBSERVED_NOT_PUBLICATION_DATE",
+  });
+  expect(html).toContain("比较观察窗口");
+  expect(html).not.toContain("首次观察窗口");
+  expect(html).toContain("均不表示今日新发布");
+  expect(html).toContain("PREVIOUS_VERIFIED_WINDOW");
+});
+it("keeps absent observation basis unknown even when count semantics are provided", () => {
+  for (const observation_basis of [undefined, null, ""]) {
+    const html = publicHtml({
+      observation_basis,
+      new_count_basis: "FIRST_OBSERVED_NOT_PUBLICATION_DATE",
+    });
+    expect(html).toContain("未提供观察依据，不能确定是否为首次窗口");
+    expect(html).toContain("均不表示今日新发布");
+  }
+});

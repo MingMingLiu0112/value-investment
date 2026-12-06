@@ -1402,3 +1402,9 @@
 - 正式first-research-input消费者冷重放：000568 SOURCE_BOUND_FIRST_INPUT_COMPILED / E1 SOURCE_BOUND_CONDITIONAL_SUCCESSOR；600887 SOURCE_BOUND_FIRST_INPUT_COMPILED / 当前E1 NOT_APPLICABLE，历史E1单列。两家F2均BLOCKED，未提升当前价格资格。结果保存在 .tmp/review/long-term-research-20261204（固定审查目录）。
 - 独审发现并关闭：原生失败未留痕、条件价格变化未纳入变化指纹。19项定向通过；原有工作台API77通过/1既有skip，使用与部署一致的vf1共享根。初次漏设共享根导致旧注册来源缺失，已按原环境复验，不删除配置或断言。
 - 本轮不新增付费研究；页面原生E1重编译入口保持显式操作。浏览器与最终部署尚待后续记录，不提前标记交付完成。
+
+## 2026-12-06 双公司公开资料增量与变化分流（基线0dc64813）
+- 固定600887/000568，保留稳定成员及既有研究。复用daily_event_observation和TransparentTaskService，不另建采集/任务平台。
+- CODE/INTEGRATION：新增显式公开资料更新任务，有限窗口、原始响应/PDF归档、覆盖重放、版本差异、任务终态和页面结果；读取不采集。无变化不调用模型，不据标题批准材料性或改经济数值。
+- DATA/ECONOMIC/HUMAN：新公告按来源绑定进入待复核交接；只有既有支持的明确修订才能进入E1，未支持事实解析与材料性判断不能伪造。F2原限制不变。
+- 验收：真实官方窗口采集/重放；新增与不变、失败保留旧结果；现有E1历史/新旧差异可读；API/Web任务恢复。先完成可执行链，再如实记录新增资料对经济研究的实际影响。

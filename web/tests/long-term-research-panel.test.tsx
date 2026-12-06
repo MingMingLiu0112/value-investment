@@ -382,3 +382,26 @@ it("rejects a membership response without no_order and shows only a safe reason"
     vi.unstubAllGlobals();
   }
 });
+
+it("opens public updates in existing task controls while preserving the separate E1 entry", async () => {
+  panel();
+  await Promise.resolve();
+  button("更新本公司／查看任务").props.onClick();
+  expect(
+    nodes(panel()).some(
+      (node) => node.props.initialOperation === "LONG_TERM_PUBLIC_UPDATE",
+    ),
+  ).toBe(true);
+  expect(calls.check).not.toHaveBeenCalled();
+  button("重算已有修订／查看任务").props.onClick();
+  expect(
+    nodes(panel()).some(
+      (node) => node.props.initialOperation === "RECOMPILE_REGISTERED_E1",
+    ),
+  ).toBe(true);
+  expect(
+    nodes(panel()).some(
+      (node) => node.props.initialOperation === "LONG_TERM_PUBLIC_UPDATE",
+    ),
+  ).toBe(false);
+});
