@@ -1416,3 +1416,36 @@
 - 伊利第二次真实任务rt-46f288da80f042ea658c8d9c0e05041d绑定前次结果，新增0/变更0，NO_NEW_DISCLOSURES。整页刷新后从任务列表找回同一task/attempt0001/结果；读取不采集、不重复调用模型。三任务模型费用合计0。
 - 定向后端136 passed/1既有skip；前端直接65 passed、TypeScript及格式通过；生产构建成功。新Core/Web显式门禁运行中，PostgreSQL已成功，待最终回执更新；skip不计通过。
 - 公开证据与运行回执：D:/GPTProject/value-investment/.tmp/review/long-term-public-update-20261206。研究原版本保持；公告变化只形成来源绑定待复核，不代表已自动生成E1、经济材料性批准或F2可比价。伊利融资假设与两公司F2原阻断未消除。
+
+### 2026-12-06 旧 E1 v1 原因投影与三情景展示独立复核
+
+- 本次独立复核范围为 value_workbench_routes.py、test_value_transparent_workbench.py、TransparentTaskControls.tsx、transparent-task-result.test.tsx 四文件最终集成；未发现范围内新增确定的 P1/P2。本次只读复核后仅追加本节，不修改封存结果或冻结任务源码，不提交。
+- 后端只对 currently_consumable 的 RECOMPILE_REGISTERED_E1、且缺少原生解释的 first-research-input-update-v1 补充独立 e1_review_context。沿本次封存 successor_binding → receipt.spec_binding → spec.assumption_binding 校验 runtime 边界、Hash、公司、action、状态及 v1 schema，并要求 assumptions 引用匹配后继 valuation.evidence_refs；不匹配旧 update.json 的 fingerprint。v2 不伪称支持；已有 v1/direct-owner-cash 原生解释保持原样。
+- 前端优先显示封存原生解释；只有 VERIFIED context 可以补充原因/反证。UNASSESSABLE 展示具体不可核验原因，不展示未经验证的解释，也不从数值变化推断原因；三情景显示四位小数，详情保留精确值，缺失/空白值不转成零。
+- 定向后端证据：22 passed、89 deselected（e1_context/task_gets/actual_darwin_task 筛选），仅既有 FastAPI 弃用警告。关键负例覆盖 receipt/spec/assumptions 错公司及改 Hash、错误 action/schema/receipt 状态、valuation 引用不匹配、越出 runtime、缺少反证；不可消费/其他 operation 和原生解释分支不附加 context。
+- 前端“73项”未找到完整留存证据，故没有按该数字背书。本次实跑定向组 transparent-task-result 31、value-workbench-tasks 28、long-term-research-panel 10、value-workbench 11，合计 **80 passed**（69＋11）；未重复广回归。负例含未验证 context 隐藏理由、畸形解释拒绝、原生理由优先、缺失情景、空值不归零、精确值与输入不变。本节不代表新一轮浏览器验收或部署。
+
+真实旧任务只读验证：
+- task：rt-519ec25554af5401adeda8e0eac09a5a，symbol：000568。调用现有 _task_read 读取真实封存数据，禁止 socket 连接；得到 SUCCESS、currently_consumable=true、e1_review_context.status=VERIFIED、source_bindings 三项。
+- 读取前后比较任务文件 Hash/mtime及封存 result，均未变化；未重新执行任务、采集、调用模型或改变批准。
+- 来源链（相对于项目根目录，均经 Hash 校验）：
+  1. runtime/research-task-execution-v1/transparent-v1/rt-519ec25554af5401adeda8e0eac09a5a/attempts/0001/e1-recompilation/compiled/receipt.json — SHA256 30cb9610ef3661ae9c197e9fe2caadc88245b1f5b596c597586f36827eea7d86
+  2. runtime/e1-000568-q3-conditional-20261110T193229Z/spec.json — SHA256 f22fd36c92694b34140a675bcd8f8d5bae3211bcc557a5cd0f1457cd8f049c72
+  3. runtime/e1-000568-q3-conditional-20261110T193229Z/assumptions.json — SHA256 0b7a41690d2733b5545fdc2936cbbac8c22a3442af1b2476ddd534fa27867a64
+- 旧版本 fingerprint：ba228cf9941154194ade7cbf32471e653b0b621019124f77e2dcbf47173434f8；后继：d29e653bf4a44eaeb94caea2ad8f4ac42ede726a8790b2eed3187385e86514d3。
+
+| 情景 | 原封存值（元/股） | 后继封存值（元/股） | 页面四位小数 |
+| --- | --- | --- | --- |
+| Bear | 13.2221980147137684150017400141933694275553904330 | 9.44659078681786651213744084620980971638620919606 | 13.2222 → 9.4466 |
+| Base | 31.8596843272869307314401736926975825590006092675 | 31.8596843272869307314401736926975825590006092675 | 31.8597 → 31.8597 |
+| Bull | 44.4175948182126305080934113380721204365580895837 | 44.4175948182126305080934113380721204365580895837 | 44.4176 → 44.4176 |
+
+- 原 v1 result 没有 change_rationale/countercase，但上述 assumptions.choice 有真实既有理由与反证。其 rationale 记载：依据前三季营收/归母利润/合并经营现金净额同比下降36.58%/47.31%/54.74%的新增事实，将熊市首年收入变动设为-37%的持续压力反例，并沿用2026半年报资本起点；明确不是公司指引、2027年预测或可采用主区间。此处是对已绑定研究文本的读取，并非本次重新核验财报。
+- choice.countercase 记载：渠道去库存、毛利/促销刚性、回款不足可推翻稳定/修复条件；资金、维护/WC及合同付款超缓冲应拒绝路径而非隐含融资；若四季度及后续渠道数据否定收缩持续性，应重开压力反例；现金上划或维护资本不足则拒绝原现金路径。
+- 本次恢复的是可验证的既有解释及封存三情景展示。action=no_order、approval_changed=false；未批准材料性，未采用主区间，未解除 F2 原阻断。
+
+### 2026-12-06 Root本机E1补充验收
+- 1633dcfa已推送并构建，8001前后端code_status=MATCHED；原配置DIRTY及旧正式发布来源未通过保持原状。
+- Edge实际读取rt-519ec25554af5401adeda8e0eac09a5a，三情景及来源绑定解释可见；整页刷新后重新选择同一任务，attempt0001与前后指纹一致，不创建任务。实际截图已留在本次会话。
+- 三次公开更新任务在隔离产物目录恢复并用当前读取器重验全部原件闭包，均可消费；此项不是干净源码检出验收。
+- 先前726c137b的Core/Web均成功；本次功能修复最终CI另行记录，不冒用前版结论。永久action=no_order。
