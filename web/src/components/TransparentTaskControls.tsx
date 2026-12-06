@@ -1024,6 +1024,14 @@ export function TransparentTaskControls({
     startReason = cause instanceof Error ? cause.message : "输入尚未齐备";
   }
 
+  const [listPage, setListPage] = useState<{
+    symbol: string;
+    total: number;
+    nextOffset: number;
+    hasMore: boolean;
+  }>();
+  const listSymbol = useRef(symbol);
+  listSymbol.current = symbol;
   const selectedId = useRef<string>();
   const lock = useRef(false),
     mounted = useRef(true);
@@ -1059,6 +1067,7 @@ export function TransparentTaskControls({
   type Control =
     | "prepare"
     | "list"
+    | "more"
     | "history"
     | "refresh"
     | "cancel"
@@ -1071,7 +1080,13 @@ export function TransparentTaskControls({
       (operation === "start" && (!!startReason || active(task)))
     )
       return;
-    if (!["prepare", "list", "start"].includes(operation) && !task) return;
+    if (!["prepare", "list", "more", "start"].includes(operation) && !task)
+      return;
+    if (
+      operation === "more" &&
+      (listPage?.symbol !== symbol || !listPage.hasMore)
+    )
+      return;
     if (
       ["retry", "resume"].includes(operation) &&
       task?.operation === "LONG_TERM_PUBLIC_UPDATE" &&
@@ -1126,17 +1141,50 @@ export function TransparentTaskControls({
         }
         return;
       }
-      if (operation === "list") {
-        setItems([]);
-        const result = await api.valueWorkbenchTasks(symbol);
+      if (operation === "list" || operation === "more") {
+        const offset = operation === "more" ? listPage!.nextOffset : 0;
+        const pageLimit = 20;
+        const result = await api.valueWorkbenchTasks(symbol, undefined, {
+          offset,
+          limit: pageLimit,
+        });
+        if (!mounted.current || listSymbol.current !== symbol) return;
         if (
           result.action !== "no_order" ||
           result.formal_eligibility !== false ||
           result.symbol !== symbol ||
-          !Array.isArray(result.items)
+          !Array.isArray(result.items) ||
+          !Number.isInteger(result.total) ||
+          result.total < 0 ||
+          result.offset !== offset ||
+          result.limit !== pageLimit ||
+          result.items.length > pageLimit ||
+          typeof result.has_more !== "boolean" ||
+          result.has_more !== offset + result.items.length < result.total ||
+          (result.has_more && result.items.length === 0) ||
+          (result.items.length > 0 &&
+            offset + result.items.length > result.total)
         )
-          throw new Error("HISTORY_BINDING_INVALID");
-        if (mounted.current) setItems(result.items);
+          throw new Error("TASK_PAGE_INVALID");
+        setItems((previous) => {
+          const combined =
+            operation === "more"
+              ? [...previous, ...result.items]
+              : result.items;
+          const seen = new Set<string>();
+          return combined.filter((row) => {
+            if (!row?.task_id) return true;
+            if (seen.has(row.task_id)) return false;
+            seen.add(row.task_id);
+            return true;
+          });
+        });
+        setListPage({
+          symbol,
+          total: result.total,
+          nextOffset: offset + result.items.length,
+          hasMore: result.has_more,
+        });
         return;
       }
       if (operation === "history") {
@@ -1191,7 +1239,13 @@ export function TransparentTaskControls({
       if (!active(value)) onTerminal?.();
     } catch (cause) {
       if (operation === "refresh") setFollowing(false);
-      if (mounted.current) setError(taskFailure(cause));
+      if (mounted.current && listSymbol.current === symbol)
+        setError(
+          ["list", "more"].includes(operation)
+            ? "任务列表读取失败，已加载内容保留，可手动重试。 " +
+                taskFailure(cause)
+            : taskFailure(cause),
+        );
     } finally {
       lock.current = false;
       if (mounted.current) setBusy(false);
@@ -1437,8 +1491,19 @@ export function TransparentTaskControls({
       <p>
         每3秒仅读取所选运行中任务，不重叠请求；终态、失败、切换公司或离页即停止。重试产生新的尝试/子任务，恢复沿原任务，均不冒充先前成功。
       </p>
+      {listPage?.symbol === symbol && (
+        <p>
+          已加载任务 {items.length} 条；服务端总数 {listPage.total}{" "}
+          条。列表可能随新任务变化，重新读取任务列表可刷新。
+        </p>
+      )}
+      {listPage?.symbol === symbol && listPage.hasMore && (
+        <Button disabled={busy} onClick={() => perform("more")}>
+          查看更多任务
+        </Button>
+      )}
       <ul>
-        {items.map((row, index) => (
+        {(listPage?.symbol === symbol ? items : []).map((row, index) => (
           <li key={index}>
             {validWorkbenchTask(row, symbol) ? (
               <Button

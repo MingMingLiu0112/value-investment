@@ -54,7 +54,11 @@ def case(tmp_path, monkeypatch):
         def resume(self, task_id): return self._result('resume', task_id=task_id)
     monkeypatch.setattr(routes, '_task_service', lambda project: TestOnlyTasks())
     monkeypatch.setattr(routes, '_task_read', lambda service, task_id: service.read(task_id))
-    monkeypatch.setattr(routes, '_task_list', lambda service, symbol: service.list_for_symbol(symbol))
+    def listing(service, symbol, *, offset=0, limit=20):
+        items = service.list_for_symbol(symbol)
+        return dict(items=items[offset:offset + limit], total=len(items),
+                    has_more=offset + limit < len(items), offset=offset, limit=limit)
+    monkeypatch.setattr(routes, '_task_list', listing)
     monkeypatch.setattr(routes, '_task_history', lambda service, task_id: service.history(task_id))
     api = FastAPI()
     session = LocalOperatorSession(bootstrap_secret='TEST_ONLY-secret')
@@ -67,6 +71,101 @@ def case(tmp_path, monkeypatch):
 def snapshot(root):
     return {str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns)
             for p in root.rglob('*') if p.is_file()}
+
+
+def paginated_store(case, monkeypatch, count=25, unrelated=101):
+    client, session, data, root = case
+    service = SimpleNamespace(root=root, base=root / 'runtime/tasks')
+    views, reads = {}, []
+    for number in range(count + unrelated):
+        task_id = 'rt-' + f'{number:032x}'
+        directory = service.base / task_id
+        (directory / 'versions').mkdir(parents=True)
+        symbol = '000568' if number < count else '600887'
+        raw = json.dumps(dict(task_id=task_id, symbol=symbol, action='no_order')).encode()
+        (directory / 'input.json').write_bytes(raw)
+        state = dict(task_id=task_id, input_sha256=sha256(raw).hexdigest(), action='no_order',
+                     updated_at='2026-01-01T00:00:00+00:00')
+        content = json.dumps(state).encode()
+        path = directory / 'versions/state.json'
+        path.write_bytes(content)
+        head = dict(path=path.relative_to(root).as_posix(), sha256=sha256(content).hexdigest())
+        (directory / 'current.json').write_text(json.dumps(head), encoding='utf-8')
+        views[task_id] = dict(state, symbol=symbol, record_binding=head)
+    def replay(service, task_id):
+        reads.append(task_id)
+        return deepcopy(views[task_id])
+    monkeypatch.setattr(routes, '_task_service', lambda project: service)
+    monkeypatch.setattr(routes, '_task_list', data.actual_task_list)
+    monkeypatch.setattr(routes, '_task_read', replay)
+    unlock(client, session)
+    return service, views, reads
+
+
+def test_task_pagination_default_next_and_empty_pages_only_replay_selected(case, monkeypatch):
+    client, _, _, root = case
+    _, views, reads = paginated_store(case, monkeypatch)
+    before = snapshot(root)
+    with client, no_io_effects():
+        first = client.get(routes.BASE + '/tasks?symbol=000568')
+        assert first.status_code == 200, first.text
+        body = first.json()
+        expected = ['rt-' + f'{n:032x}' for n in reversed(range(25))]
+        assert [row['task_id'] for row in body['items']] == expected[:20]
+        assert (body['total'], body['has_more'], body['offset'], body['limit']) == (25, True, 0, 20)
+        assert reads == expected[:20]
+        reads.clear()
+        second = client.get(routes.BASE + '/tasks?symbol=000568&offset=20&limit=20').json()
+        assert [row['task_id'] for row in second['items']] == expected[20:]
+        assert second['total'] == 25 and second['has_more'] is False
+        assert reads == expected[20:]
+        reads.clear()
+        last = client.get(routes.BASE + '/tasks?symbol=000568&offset=30&limit=10').json()
+        assert last['items'] == [] and last['total'] == 25 and not last['has_more']
+        assert reads == []
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('query', ['offset=-1', 'offset=4097', 'limit=0', 'limit=101',
+    'limit=abc', 'offset=1.2', 'limit=20&limit=10', 'offset=0&offset=1', 'extra=1'])
+def test_task_pagination_rejects_invalid_queries_without_replay(case, monkeypatch, query):
+    client, _, _, _ = case
+    _, _, reads = paginated_store(case, monkeypatch, count=1, unrelated=0)
+    response = client.get(routes.BASE + '/tasks?symbol=000568&' + query)
+    assert response.status_code == 422
+    assert not reads
+
+
+def test_task_pagination_unselected_bad_head_is_not_silent_empty_success(case, monkeypatch):
+    client, _, _, _ = case
+    service, _, reads = paginated_store(case, monkeypatch, count=2, unrelated=0)
+    (service.base / ('rt-' + '0' * 32) / 'versions/state.json').write_text('{}', encoding='utf-8')
+    response = client.get(routes.BASE + '/tasks?symbol=000568&limit=1')
+    assert response.status_code == 422
+    assert 'TASK_LIST_STATE_IDENTITY_MISMATCH' in response.text
+    assert not reads
+
+
+def test_task_pagination_detects_selected_head_change(case, monkeypatch):
+    client, _, _, _ = case
+    _, views, _ = paginated_store(case, monkeypatch, count=1, unrelated=0)
+    next(iter(views.values()))['record_binding']['sha256'] = '0' * 64
+    response = client.get(routes.BASE + '/tasks?symbol=000568')
+    assert response.status_code == 422 and 'TASK_CHANGED_DURING_PUBLIC_LIST' in response.text
+
+
+def test_task_pagination_empty_store_and_scan_bound(case, monkeypatch):
+    client, _, _, _ = case
+    service, _, reads = paginated_store(case, monkeypatch, count=0, unrelated=0)
+    body = client.get(routes.BASE + '/tasks?symbol=000568').json()
+    assert body['items'] == [] and body['total'] == 0 and not body['has_more']
+    service.base.mkdir(parents=True)
+    original = Path.iterdir
+    monkeypatch.setattr(Path, 'iterdir', lambda path: iter([service.base / 'other'] * 4097)
+                        if path == service.base else original(path))
+    response = client.get(routes.BASE + '/tasks?symbol=000568')
+    assert response.status_code == 422 and 'max_entries=4096' in response.text
+    assert not reads
 
 
 def test_public_read_no_account_no_auth_no_write_or_network(case):
@@ -304,6 +403,11 @@ def test_task_gets_only_read_and_history_no_restart_or_write(case):
                            '/tasks/history/rt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'):
                 response = client.get(routes.BASE + suffix)
                 assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+                if suffix == '/tasks?symbol=000568':
+                    body = response.json()
+                    assert len(body['items']) == 1 and body['symbol'] == '000568'
+                    assert body['offset'] == 0 and body['limit'] == 20
+                    assert body['total'] == 1 and body['has_more'] is False
     assert [call[0] for call in data.calls] == ['list', 'read', 'history', 'history']
     assert snapshot(root) == before
 

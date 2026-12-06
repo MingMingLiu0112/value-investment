@@ -2408,13 +2408,29 @@ export const api = {
     ),
   createValueWorkbenchTask: (body: ValueWorkbenchTaskCreate) =>
     post<ValueWorkbenchTask>("value-workbench/tasks", body),
-  valueWorkbenchTasks: (symbol: string, signal?: AbortSignal) =>
+  valueWorkbenchTasks: (
+    symbol: string,
+    signal?: AbortSignal,
+    page: { offset: number; limit: number } = { offset: 0, limit: 20 },
+  ) =>
     getPrivate<{
       symbol: string;
       action: "no_order";
       formal_eligibility: false;
       items: ValueWorkbenchTask[];
-    }>("value-workbench/tasks?symbol=" + encodeURIComponent(symbol), signal),
+      total: number;
+      has_more: boolean;
+      offset: number;
+      limit: number;
+    }>(
+      "value-workbench/tasks?symbol=" +
+        encodeURIComponent(symbol) +
+        "&offset=" +
+        page.offset +
+        "&limit=" +
+        page.limit,
+      signal,
+    ),
   valueWorkbenchTask: (id: string, signal?: AbortSignal) =>
     getPrivate<ValueWorkbenchTask>(
       "value-workbench/tasks/" + encodeURIComponent(id),

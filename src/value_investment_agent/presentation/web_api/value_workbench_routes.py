@@ -105,21 +105,56 @@ def _task_read(service, task_id):
     return result
 
 
-def _task_list(service, symbol):
+def _task_list(service, symbol, *, offset=0, limit=20):
+    """Bounded metadata discovery; only the requested page gets native replay."""
+    if type(offset) is not int or not 0 <= offset <= 4096 or type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError('INVALID_TASK_PAGINATION')
     if not service.base.exists():
-        return []
-    children = list(islice(service.base.iterdir(), 101))
-    if len(children) > 100:
-        raise ValueError('RESEARCH_TASK_DISCOVERY_LIMIT_EXCEEDED: max_entries=100')
-    items = []
-    for path in sorted(children):
+        return dict(items=[], total=0, has_more=False, offset=offset, limit=limit)
+    children = list(islice(service.base.iterdir(), 4097))
+    if len(children) > 4096:
+        raise ValueError('RESEARCH_TASK_DISCOVERY_LIMIT_EXCEEDED: max_entries=4096')
+
+    def read(path):
+        path = require_inside(service.base, path, 'task list metadata')
+        with path.open('rb') as handle:
+            raw = handle.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError('TASK_LIST_METADATA_TOO_LARGE')
+        return raw, json.loads(raw)
+
+    candidates = []
+    for path in children:
         if path.is_dir() and re.fullmatch('rt-[0-9a-f]{32}', path.name):
-            row = _task_read(service, path.name)
-            if row['symbol'] == symbol:
-                items.append(row)
-                if len(items) > 20:
-                    raise ValueError('RESEARCH_TASK_RESULT_LIMIT_EXCEEDED: max_results=20')
-    return sorted(items, key=lambda row: (row['updated_at'], row['task_id']), reverse=True)
+            spec_raw, spec = read(path / 'input.json')
+            if spec.get('task_id') != path.name or spec.get('action') != 'no_order':
+                raise ValueError('TASK_LIST_INPUT_IDENTITY_MISMATCH')
+            if spec.get('symbol') != symbol:
+                continue
+            _, head = read(path / 'current.json')
+            if (not isinstance(head, dict) or set(head) != {'path', 'sha256'}
+                    or not isinstance(head['sha256'], str)
+                    or re.fullmatch('[0-9a-f]{64}', head['sha256']) is None):
+                raise ValueError('TASK_LIST_HEAD_INVALID')
+            state_path = require_inside(path / 'versions', service.root / head['path'], 'task list state')
+            raw, state = read(state_path)
+            if (sha256(raw).hexdigest() != head['sha256'] or state.get('task_id') != path.name
+                    or state.get('input_sha256') != sha256(spec_raw).hexdigest()
+                    or state.get('action') != 'no_order'):
+                raise ValueError('TASK_LIST_STATE_IDENTITY_MISMATCH')
+            stamp = datetime.fromisoformat(state['updated_at'])
+            if stamp.utcoffset() is None:
+                raise ValueError('TASK_LIST_TIMESTAMP_INVALID')
+            candidates.append((stamp, path.name, head))
+    candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    items = []
+    for _, task_id, head in candidates[offset:offset + limit]:
+        row = _task_read(service, task_id)
+        if row.get('symbol') != symbol or row.get('record_binding') != head:
+            raise ValueError('TASK_CHANGED_DURING_PUBLIC_LIST')
+        items.append(row)
+    return dict(items=items, total=len(candidates), has_more=offset + len(items) < len(candidates),
+                offset=offset, limit=limit)
 
 
 def _task_history(service, task_id):
@@ -418,15 +453,15 @@ def register_value_workbench_routes(api: FastAPI, *, project, sessions, port):
             return _failure(error)
 
     @api.get(BASE + '/tasks')
-    def tasks(request: Request, symbol: str | None = None):
+    def tasks(request: Request, symbol: str | None = None, offset: int = 0, limit: int = 20):
         error = denied(request)
         if error is not None:
             return error
         try:
-            _queries(request, {'symbol'})
+            _queries(request, {'symbol', 'offset', 'limit'})
             _symbol(symbol)
-            items = _task_list(_task_service(project), symbol)
-            return _reply(dict(action='no_order', formal_eligibility=False, symbol=symbol, items=items))
+            page = _task_list(_task_service(project), symbol, offset=offset, limit=limit)
+            return _reply(dict(action='no_order', formal_eligibility=False, symbol=symbol, **page))
         except ImportError as error:
             return _failure(error, status=503)
         except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:

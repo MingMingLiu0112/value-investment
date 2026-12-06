@@ -156,6 +156,10 @@ function authorize() {
 }
 async function select(status = "FAILED", resume_required = false) {
   calls.list.mockResolvedValue({
+    total: 1,
+    has_more: false,
+    offset: 0,
+    limit: 20,
     symbol: "000568",
     action: "no_order",
     formal_eligibility: false,
@@ -664,6 +668,10 @@ it("does not substitute an unavailable public update with another prepared opera
 
 it("requires fresh explicit public authorization before retrying a failed history task", async () => {
   calls.list.mockResolvedValue({
+    total: 1,
+    has_more: false,
+    offset: 0,
+    limit: 20,
     symbol: "000568",
     action: "no_order",
     formal_eligibility: false,
@@ -709,4 +717,112 @@ it("preserves catalog_binding and all prepared public payload fields without mut
   expect(result).toEqual({ ...payload, network_authorized: true });
   expect(result.catalog_binding).toBe(payload.catalog_binding);
   expect(JSON.stringify(payload)).toBe(before);
+});
+
+function pageTasks(start: number, count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    task({ task_id: "rt-" + (start + i).toString(16).padStart(32, "0") }),
+  );
+}
+function taskPage(offset: number, count: number, total: number) {
+  return {
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    items: pageTasks(offset + 1, count),
+    offset,
+    limit: 20,
+    total,
+    has_more: offset + count < total,
+  };
+}
+function selectedTaskButtons() {
+  return nodes(render()).filter(
+    (n) =>
+      typeof n.props.onClick === "function" &&
+      Array.isArray(n.props.children) &&
+      n.props.children[0] === "选择任务 ",
+  );
+}
+it("loads real pages beyond twenty and hides more only at the server end", async () => {
+  calls.list
+    .mockResolvedValueOnce(taskPage(0, 20, 25))
+    .mockResolvedValueOnce(taskPage(20, 5, 25));
+  await click("读取任务列表");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 0,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(20);
+  await click("查看更多任务");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 20,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(25);
+  expect(nodes(render()).some((n) => n.props.children === "查看更多任务")).toBe(
+    false,
+  );
+  selectedTaskButtons()[24].props.onClick();
+  expect(JSON.stringify(render())).toContain(pageTasks(25, 1)[0].task_id);
+  calls.list.mockResolvedValueOnce(taskPage(0, 1, 1));
+  await click("读取任务列表");
+  expect(selectedTaskButtons()).toHaveLength(1);
+});
+it("keeps loaded pages and cursor on failure and deduplicates shifted pages", async () => {
+  calls.list
+    .mockResolvedValueOnce(taskPage(0, 20, 25))
+    .mockRejectedValueOnce(new Error("offline"));
+  await click("读取任务列表");
+  await click("查看更多任务");
+  expect(selectedTaskButtons()).toHaveLength(20);
+  expect(JSON.stringify(render())).toContain("已加载内容保留");
+  calls.list.mockResolvedValueOnce({
+    ...taskPage(20, 5, 25),
+    items: pageTasks(20, 5),
+  });
+  await click("查看更多任务");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 20,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(24);
+});
+it("rejects malformed pagination without replacing loaded tasks", async () => {
+  calls.list.mockResolvedValueOnce(taskPage(0, 20, 25));
+  await click("读取任务列表");
+  for (const patch of [
+    { offset: 0 },
+    { total: -1 },
+    { has_more: "yes" },
+    { limit: 100 },
+    { items: [], has_more: true },
+    { symbol: "600887" },
+  ]) {
+    calls.list.mockResolvedValueOnce({ ...taskPage(20, 5, 25), ...patch });
+    await click("查看更多任务");
+    expect(selectedTaskButtons()).toHaveLength(20);
+  }
+});
+it("does not overlap more requests or accept stale pages after changing company", async () => {
+  calls.list.mockResolvedValueOnce(taskPage(0, 20, 25));
+  await click("读取任务列表");
+  let resolve!: (value: any) => void;
+  calls.list.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  const pending = button("查看更多任务").props.onClick();
+  await button("查看更多任务").props.onClick();
+  expect(calls.list).toHaveBeenCalledTimes(2);
+  hooks.cursor = 0;
+  const other = TransparentTaskControls({ symbol: "600887" });
+  expect(nodes(other).some((n) => n.props.children === "查看更多任务")).toBe(
+    false,
+  );
+  resolve(taskPage(20, 5, 25));
+  await pending;
+  expect(selectedTaskButtons()).toHaveLength(20);
 });
