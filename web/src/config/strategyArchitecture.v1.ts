@@ -54,9 +54,9 @@ export interface DeliveryReview {
   runHref: string;
 }
 export const deliveryReviewMeta = {
-  reviewedAt: "2026-12-06",
+  reviewedAt: "2026-12-07",
   baseline: "f6b55d4c",
-  kind: "本轮追加A/G1/G2双公司公告更新与任务恢复实测；其他能力沿用各自历史验收，不是实时运行状态",
+  kind: "本轮追加双公司变化复核到E1任务交接；实际执行以任务历史为准，其他能力沿用各自历史验收",
 } as const;
 export interface Stage {
   deliveryReview?: DeliveryReview;
@@ -869,8 +869,8 @@ export const catalog: Record<
           why: "研究要更新并保留原判断的变化原因。",
           how: "读取旧研究版本，重编译受影响输入，再交共享内核计算。",
           scope: "已列明的真实能力；尚不标模块整体完成。",
-          done: "既有研究重编译保留；泸州老窖已封存E1在8001显示三情景前后差异，并沿后继回执、规格及假设Hash读取理由与反证。刷新可找回同一任务，原版本不改写。",
-          gap: "本轮恢复既有修订的可核验展示，不是新经济研究。公告更新仍先进入待复核；自动事实采纳、通用队列触发、当前价格对齐及经济采用尚未完成。",
+          done: "变化复核核对当前回执、修订前身和输入版本，匹配后调用既有E1重编译；同一输入复用任务，已完成不重复重算。历史保留前后差异、理由和反证。",
+          gap: "自动公告到经济假设的采纳仍待复核；伊利历史修订与当前回执不匹配，不能套用。通用队列触发、当前价格对齐及经济采用仍未完成。",
           acceptance: "独立更新输入、重算、保留历史并在API看到新版本。",
           evidence: [
             "docs/current/value-mainline-p0-20261101/abc-e-audit.md",

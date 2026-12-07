@@ -1036,10 +1036,12 @@ export function TransparentTaskControls({
   symbol,
   onTerminal,
   initialOperation = "VALUE_RESEARCH_REFRESH",
+  initialTaskId,
 }: {
   symbol: string;
   onTerminal?: () => void;
   initialOperation?: string;
+  initialTaskId?: string;
 }) {
   const [task, setTask] = useState<ValueWorkbenchTask>();
   const [items, setItems] = useState<ValueWorkbenchTask[]>([]);
@@ -1093,6 +1095,7 @@ export function TransparentTaskControls({
   }>();
   const listSymbol = useRef(symbol);
   listSymbol.current = symbol;
+  const [initialReadAttempt, setInitialReadAttempt] = useState(0);
   const selectedId = useRef<string>();
   const lock = useRef(false),
     mounted = useRef(true);
@@ -1102,6 +1105,47 @@ export function TransparentTaskControls({
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!initialTaskId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    selectedId.current = initialTaskId;
+    setTask(undefined);
+    setHistory([]);
+    setError(undefined);
+    setBusy(true);
+    lock.current = true;
+    api
+      .valueWorkbenchTask(initialTaskId, controller.signal)
+      .then((value) => {
+        if (cancelled) return;
+        if (
+          !validWorkbenchTask(value, symbol) ||
+          value.task_id !== initialTaskId
+        )
+          throw new Error("TASK_BINDING_INVALID");
+        setTask(value);
+        setFollowing(true);
+        if (!active(value)) onTerminal?.();
+      })
+      .catch((cause) => {
+        if (!cancelled) {
+          setError(taskFailure(cause));
+          setFollowing(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          lock.current = false;
+          setBusy(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      lock.current = false;
+    };
+  }, [symbol, initialTaskId, initialReadAttempt]);
   useEffect(() => {
     if (!task || !active(task) || !following || busy) return;
     return watchWorkbenchTask(
@@ -1315,6 +1359,17 @@ export function TransparentTaskControls({
   return (
     <section aria-label="原生价值研究任务">
       <h2>任务操作与真实进度</h2>
+      {initialTaskId && !task && (
+        <p>
+          本次关联任务：{initialTaskId}
+          <Button
+            disabled={busy}
+            onClick={() => setInitialReadAttempt((value) => value + 1)}
+          >
+            重新读取本次任务
+          </Button>
+        </p>
+      )}
       <p>
         这里执行原生公开数据任务，不调用LLM、不批准投资。浏览器只读取实际任务记录；关页不等于取消后台任务。
       </p>

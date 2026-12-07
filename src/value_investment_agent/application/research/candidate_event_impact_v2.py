@@ -5,6 +5,10 @@ from .candidate_event_impact import build_candidate_event_impact
 
 # These are review obligations, not default NO_EFFECT or financing assumptions.
 _REVIEW = {
+    "REPORTED_SHAREHOLDER_MEETING_PROCEDURAL_LEGAL_OPINION": (
+        "MEETING_PROCEDURAL_OPINION_REVIEW_REQUIRED",
+        "程序合法性意见文本不证明议案经济内容、材料性、股本或分配实施获批。",
+        ["扫描签署页及未消费条款", "同会议议案与独立实施原件", "同候选经济材料性另行复核"]),
     "SHAREHOLDER_MEETING_RESOLUTION": (
         "SHAREHOLDER_RESOLUTION_IMPLEMENTATION_REVIEW_REQUIRED",
         "股东会表决与实际资本行动分别核验，不按批准方案调整股本或现金。",

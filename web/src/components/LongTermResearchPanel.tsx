@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../services/api";
-import { TransparentTaskControls } from "./TransparentTaskControls";
+import {
+  TransparentTaskControls,
+  validWorkbenchTask,
+} from "./TransparentTaskControls";
 import {
   longTermResearch,
   type LongTermCheck,
@@ -22,6 +25,26 @@ const classifications: Record<LongTermCheck["classification"], string> = {
   RESEARCH_INPUT_CHANGED: "研究输入变化",
   BLOCKED: "核对受阻",
 };
+
+const updateLabels = {
+  E1_READY: "已有来源绑定修订需重算",
+  NO_RECALCULATION: "不需重算",
+  F2_ONLY: "仅需 F2 复核",
+  INPUT_REQUIRED: "需要补充输入",
+  BLOCKED: "证据阻断",
+};
+function validPlan(check: LongTermCheck) {
+  const plan = check.update_plan;
+  return (
+    !!plan &&
+    plan.formal_eligibility === false &&
+    Object.prototype.hasOwnProperty.call(updateLabels, plan.status) &&
+    Array.isArray(plan.reason_codes) &&
+    plan.reason_codes.every((v) => typeof v === "string") &&
+    Array.isArray(plan.changed_fields) &&
+    plan.changed_fields.every((v) => typeof v === "string")
+  );
+}
 
 function actions(
   status: LongTermMember["status"],
@@ -134,7 +157,10 @@ function CheckHistory({ checks }: { checks: LongTermCheck[] }) {
             {classifications[check.classification] ?? check.classification}
           </summary>
           <p>
-            仅重放已登记证据；模型费用 ¥{check.model_cost_cny}
+            {check.update_plan
+              ? "复核已登记输入与留存公告；未自动采用公告"
+              : "仅重放已登记证据"}
+            ；模型费用 ¥{check.model_cost_cny}
             ；action=no_order。
           </p>
           <p>
@@ -142,7 +168,7 @@ function CheckHistory({ checks }: { checks: LongTermCheck[] }) {
             {check.previous_check_id ?? "无"}
           </p>
           <ul>
-            {check.modules.map((module) => (
+            {(check.modules ?? []).map((module) => (
               <li key={module.module_id}>
                 {module.module_id} · {module.activity} · {module.status}
               </li>
@@ -258,6 +284,9 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
   const [taskControlsOpen, setTaskControlsOpen] = useState<
     Record<string, string>
   >({});
+  const [selectedTasks, setSelectedTasks] = useState<Record<string, string>>(
+    {},
+  );
   const locked = useRef(new Set<string>());
   const historyEpoch = useRef<Record<string, number>>({});
 
@@ -275,7 +304,11 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
           (item) =>
             item.symbol !== company ||
             item.action !== "no_order" ||
-            item.scope !== "REGISTERED_EVIDENCE_ONLY" ||
+            !(
+              item.scope === "REGISTERED_EVIDENCE_ONLY" ||
+              (item.scope === "REGISTERED_INPUT_AND_RETAINED_PUBLIC_UPDATE" &&
+                validPlan(item))
+            ) ||
             item.model_cost_cny !== 0,
         )
       )
@@ -381,7 +414,7 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
     }
   }
 
-  async function runCheck(member: LongTermMember) {
+  async function runCheck(member: LongTermMember, review = false) {
     if (locked.current.has(member.symbol)) return;
     locked.current.add(member.symbol);
     setBusy(member.symbol);
@@ -389,12 +422,19 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
     setCheckErrors((current) => ({ ...current, [member.symbol]: false }));
     setNotice("");
     try {
-      const check = await longTermResearch.check(member.symbol);
+      const check = await (review
+        ? longTermResearch.reviewUpdate(member.symbol)
+        : longTermResearch.check(member.symbol));
       if (
         check.symbol !== member.symbol ||
         check.action !== "no_order" ||
-        check.scope !== "REGISTERED_EVIDENCE_ONLY" ||
-        check.model_cost_cny !== 0
+        !(
+          check.scope === "REGISTERED_EVIDENCE_ONLY" ||
+          (check.scope === "REGISTERED_INPUT_AND_RETAINED_PUBLIC_UPDATE" &&
+            validPlan(check))
+        ) ||
+        check.model_cost_cny !== 0 ||
+        (review && !validPlan(check))
       )
         throw new Error("检查回执边界不符");
       setHistory((current) => ({
@@ -408,6 +448,67 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
     } catch (error) {
       failure(error);
       setCheckErrors((current) => ({ ...current, [member.symbol]: true }));
+    } finally {
+      locked.current.delete(member.symbol);
+      setBusy(undefined);
+      setBusyKind(undefined);
+    }
+  }
+
+  async function applyUpdate(member: LongTermMember, check: LongTermCheck) {
+    if (
+      locked.current.has(member.symbol) ||
+      member.status !== "ACTIVE" ||
+      checkErrors[member.symbol] ||
+      historyErrors[member.symbol] ||
+      !validPlan(check) ||
+      check.check_id !== history[member.symbol]?.[0]?.check_id ||
+      check.update_plan?.status !== "E1_READY"
+    )
+      return;
+    locked.current.add(member.symbol);
+    setBusy(member.symbol);
+    setBusyKind("check");
+    setNotice("");
+    try {
+      const result = await longTermResearch.applyUpdate(
+        member.symbol,
+        check.check_id,
+      );
+      if (
+        result.action !== "no_order" ||
+        result.check_id !== check.check_id ||
+        typeof result.reused !== "boolean" ||
+        !validWorkbenchTask(result.task, member.symbol) ||
+        result.task_id !== result.task.task_id ||
+        result.task.operation !== "RECOMPILE_REGISTERED_E1"
+      )
+        throw new Error("本次 E1 任务回执身份或边界不符");
+      historyEpoch.current[member.symbol] =
+        (historyEpoch.current[member.symbol] ?? 0) + 1;
+      setHistory((current) => ({
+        ...current,
+        [member.symbol]: (current[member.symbol] ?? []).map((item) =>
+          item.check_id === check.check_id
+            ? { ...item, e1_execution: { task_id: result.task_id } }
+            : item,
+        ),
+      }));
+      setSelectedTasks((current) => ({
+        ...current,
+        [member.symbol]: result.task_id,
+      }));
+      setTaskControlsOpen((current) => ({
+        ...current,
+        [member.symbol]: "RECOMPILE_REGISTERED_E1",
+      }));
+      setNotice(
+        result.reused
+          ? "已找回本次复核的既有任务，未重复创建。"
+          : "本次 E1 已排队；不改变正式资格，不自动 G3。",
+      );
+    } catch (error) {
+      failure(error);
     } finally {
       locked.current.delete(member.symbol);
       setBusy(undefined);
@@ -491,6 +592,80 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
               !history[member.symbol]?.length && (
                 <p>尚无已留存检查；未生成新的研究或 E1。</p>
               )}
+            {(history[member.symbol] ?? [])
+              .filter((check) => check.update_plan || check.e1_execution)
+              .map((check) => (
+                <section key={check.check_id} aria-label="变化复核更新计划">
+                  <p>
+                    复核编号：{check.check_id} · {check.checked_at}
+                  </p>
+                  {validPlan(check) ? (
+                    <>
+                      <p>{updateLabels[check.update_plan!.status]}</p>
+                      <p>
+                        原因：
+                        {check.update_plan!.reason_codes.join("；") || "未提供"}
+                      </p>
+                      <p>
+                        变化字段：
+                        {check.update_plan!.changed_fields.join("、") || "无"}
+                      </p>
+                      <p>
+                        本次分流不代表公告材料性已通过；E1
+                        仅重算已有来源绑定修订，不是本次公告自动修订。不写当前候选、不自动
+                        G3。
+                      </p>
+                      {check.update_plan!.public_update && (
+                        <p>
+                          公共公告任务：
+                          {check.update_plan!.public_update.task_id} ·{" "}
+                          {check.update_plan!.public_update.classification} ·{" "}
+                          {check.update_plan!.public_update.scan_from} 至{" "}
+                          {check.update_plan!.public_update.scan_to}
+                        </p>
+                      )}
+                      {check.update_plan!.status === "E1_READY" &&
+                        !check.e1_execution && (
+                          <button
+                            type="button"
+                            disabled={
+                              busy === member.symbol ||
+                              member.status !== "ACTIVE" ||
+                              check.check_id !==
+                                history[member.symbol]?.[0]?.check_id ||
+                              !!checkErrors[member.symbol] ||
+                              !!historyErrors[member.symbol]
+                            }
+                            onClick={() => void applyUpdate(member, check)}
+                          >
+                            执行本次E1更新（¥0）
+                          </button>
+                        )}
+                    </>
+                  ) : (
+                    <p role="alert">更新计划合同未核验，不能执行 E1。</p>
+                  )}
+                  {check.e1_execution &&
+                    /^rt-[a-f0-9]{32}$/.test(check.e1_execution.task_id) && (
+                      <button
+                        type="button"
+                        disabled={busy === member.symbol}
+                        onClick={() => {
+                          setSelectedTasks((current) => ({
+                            ...current,
+                            [member.symbol]: check.e1_execution!.task_id,
+                          }));
+                          setTaskControlsOpen((current) => ({
+                            ...current,
+                            [member.symbol]: "RECOMPILE_REGISTERED_E1",
+                          }));
+                        }}
+                      >
+                        查看本次E1任务 {check.e1_execution.task_id}
+                      </button>
+                    )}
+                </section>
+              ))}
             <label>
               变更理由{" "}
               <input
@@ -545,6 +720,13 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
             </button>{" "}
             <button
               type="button"
+              disabled={busy === member.symbol || member.status !== "ACTIVE"}
+              onClick={() => void runCheck(member, true)}
+            >
+              复核变化并准备更新（¥0）
+            </button>{" "}
+            <button
+              type="button"
               disabled={busy === member.symbol}
               onClick={() => void toggleHistory(member)}
             >
@@ -579,15 +761,19 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
             <p>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setSelectedTasks((current) => ({
+                    ...current,
+                    [member.symbol]: "",
+                  }));
                   setTaskControlsOpen((current) => ({
                     ...current,
                     [member.symbol]:
                       current[member.symbol] === "LONG_TERM_PUBLIC_UPDATE"
                         ? ""
                         : "LONG_TERM_PUBLIC_UPDATE",
-                  }))
-                }
+                  }));
+                }}
               >
                 更新本公司／查看任务
               </button>
@@ -595,15 +781,19 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
             <p>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setSelectedTasks((current) => ({
+                    ...current,
+                    [member.symbol]: "",
+                  }));
                   setTaskControlsOpen((current) => ({
                     ...current,
                     [member.symbol]:
                       current[member.symbol] === "RECOMPILE_REGISTERED_E1"
                         ? ""
                         : "RECOMPILE_REGISTERED_E1",
-                  }))
-                }
+                  }));
+                }}
               >
                 {taskControlsOpen[member.symbol] === "RECOMPILE_REGISTERED_E1"
                   ? "收起重算已有修订／查看任务"
@@ -614,9 +804,14 @@ export function LongTermResearchPanel({ symbol }: { symbol?: string }) {
             </p>
             {taskControlsOpen[member.symbol] && (
               <TransparentTaskControls
-                key={member.symbol + taskControlsOpen[member.symbol]}
+                key={
+                  member.symbol +
+                  taskControlsOpen[member.symbol] +
+                  (selectedTasks[member.symbol] ?? "")
+                }
                 symbol={member.symbol}
                 initialOperation={taskControlsOpen[member.symbol]}
+                initialTaskId={selectedTasks[member.symbol]}
                 onTerminal={() => {
                   void readHistory(member.symbol).then(() =>
                     setNotice(

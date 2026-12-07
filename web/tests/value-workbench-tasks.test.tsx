@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -825,4 +825,76 @@ it("does not overlap more requests or accept stale pages after changing company"
   resolve(taskPage(20, 5, 25));
   await pending;
   expect(selectedTaskButtons()).toHaveLength(20);
+});
+
+it("reads an initial task by ID and reuses existing polling without creating another task", async () => {
+  vi.mocked(useEffect).mockClear();
+  calls.read.mockResolvedValue(task({ operation: "RECOMPILE_REGISTERED_E1" }));
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: ID });
+  const effect = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(ID))![0];
+  const cleanup = effect();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(calls.read).toHaveBeenCalledWith(ID, expect.any(AbortSignal));
+  expect(calls.start).not.toHaveBeenCalled();
+  expect(JSON.stringify(render())).toContain(ID);
+  expect(button("取消所选任务").props.disabled).toBe(false);
+  if (typeof cleanup === "function") cleanup();
+});
+it("rejects an initial task from another issuer and ignores a load after cleanup", async () => {
+  vi.mocked(useEffect).mockClear();
+  calls.read.mockResolvedValue(task({ symbol: "600887" }));
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: ID });
+  vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.includes(ID))![0]();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(button("取消所选任务").props.disabled).toBe(true);
+  vi.mocked(useEffect).mockClear();
+  let resolve!: (v: any) => void;
+  calls.read.mockReturnValue(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: CHILD });
+  const cleanup = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(CHILD))![0]();
+  if (typeof cleanup === "function") cleanup();
+  resolve(task({ task_id: CHILD }));
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(button("取消所选任务").props.disabled).toBe(true);
+});
+
+it("loads an existing completed E1 into the shared result view without starting or polling a new task", async () => {
+  vi.mocked(useEffect).mockClear();
+  const completed = task({
+    status: "SUCCESS",
+    operation: "RECOMPILE_REGISTERED_E1",
+    currently_consumable: true,
+    current_validation: "VERIFIED",
+  });
+  calls.read.mockResolvedValue(completed);
+  const terminal = vi.fn();
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialTaskId: ID,
+    onTerminal: terminal,
+  });
+  const cleanup = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(ID))![0]();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  const tree = render();
+  expect(calls.read).toHaveBeenCalledTimes(1);
+  expect(nodes(tree).some((n) => n.props.task === completed)).toBe(true);
+  expect(terminal).toHaveBeenCalledTimes(1);
+  expect(button("取消所选任务").props.disabled).toBe(true);
+  expect(calls.start).not.toHaveBeenCalled();
+  expect(calls.control).not.toHaveBeenCalled();
+  if (typeof cleanup === "function") cleanup();
 });

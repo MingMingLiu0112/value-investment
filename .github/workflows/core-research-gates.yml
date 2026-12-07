@@ -258,6 +258,7 @@ jobs:
           tests/test_parent_cash_task_receipt_v3.py
           tests/test_parent_cash_archive_read_v1.py
           tests/test_long_term_review_v1.py
+          tests/test_long_term_e1_handoff_v1.py
           tests/test_long_term_research_routes.py
           tests/test_long_term_public_update_v1.py
           tests/test_long_term_public_task_v1.py
@@ -684,7 +685,7 @@ jobs:
           tests/test_plan_market_purchase_v2.py
           tests/test_native_continuity_conflicts.py
           tests/test_operating_event_dates_v2.py
-          tests/test_f2_common_event_families.py tests/test_board_resolution_terms_v1.py tests/test_shareholder_resolution_terms_v1.py tests/test_holder_governance_terms_v1.py tests/test_investor_meeting_notice_v1.py tests/test_annual_distribution_proposal_v1.py
+          tests/test_f2_common_event_families.py tests/test_board_resolution_terms_v1.py tests/test_shareholder_resolution_terms_v1.py tests/test_shareholder_legal_opinion_v1.py tests/test_holder_governance_terms_v1.py tests/test_investor_meeting_notice_v1.py tests/test_annual_distribution_proposal_v1.py
           tests/test_share_pledge_terms_v1.py
           tests/test_financing_registration_terms_v1.py
           tests/test_multi_issue_financing_v1.py

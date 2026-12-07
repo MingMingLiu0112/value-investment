@@ -11,6 +11,8 @@ const calls = vi.hoisted(() => ({
   members: vi.fn(),
   membership: vi.fn(),
   check: vi.fn(),
+  reviewUpdate: vi.fn(),
+  applyUpdate: vi.fn(),
   history: vi.fn(),
   token: vi.fn(),
 }));
@@ -54,7 +56,10 @@ vi.mock("../src/services/longTermResearch", async (importOriginal) => ({
   >()),
   longTermResearch: calls,
 }));
-vi.mock("../src/components/TransparentTaskControls", () => ({
+vi.mock("../src/components/TransparentTaskControls", async (original) => ({
+  ...(await original<
+    typeof import("../src/components/TransparentTaskControls")
+  >()),
   TransparentTaskControls: ({ symbol }: { symbol: string }) =>
     React.createElement(
       "div",
@@ -405,3 +410,180 @@ it("opens public updates in existing task controls while preserving the separate
     ),
   ).toBe(false);
 });
+
+const E1_TASK_ID = "rt-" + "d".repeat(32);
+function reviewCheck(status = "E1_READY") {
+  return {
+    ...check,
+    scope: "REGISTERED_INPUT_AND_RETAINED_PUBLIC_UPDATE",
+    modules: undefined,
+    update_plan: {
+      status,
+      reason_codes: ["TEST_ONLY_EXISTING_REVISION"],
+      changed_fields: ["assumption_binding"],
+      update_binding: { path: "TEST_ONLY_UPDATE.json", sha256: "e".repeat(64) },
+      public_update: {
+        task_id: "rt-" + "f".repeat(32),
+        classification: "NEW_DISCLOSURES_REVIEW_REQUIRED",
+        scan_from: "2026-12-01",
+        scan_to: "2026-12-06",
+      },
+      formal_eligibility: false,
+    },
+  };
+}
+async function settle() {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+}
+async function activePanel() {
+  calls.members.mockResolvedValue({
+    action: "no_order",
+    members: [{ ...member, status: "ACTIVE" }],
+  });
+  panel();
+  await settle();
+}
+function e1Reply() {
+  return {
+    action: "no_order",
+    check_id: check.check_id,
+    task_id: E1_TASK_ID,
+    reused: false,
+    task: {
+      task_id: E1_TASK_ID,
+      symbol: member.symbol,
+      operation: "RECOMPILE_REGISTERED_E1",
+      status: "QUEUED",
+      action: "no_order",
+      formal_eligibility: false,
+      new_llm_calls: 0,
+      native_metadata: { new_llm_calls: 0, approval_changed: false },
+    },
+  };
+}
+it("reviews changes without starting E1 then applies only this check and opens the same task", async () => {
+  await activePanel();
+  calls.reviewUpdate.mockResolvedValue(reviewCheck());
+  await button("复核变化并准备更新（¥0）").props.onClick();
+  await settle();
+  expect(calls.reviewUpdate).toHaveBeenCalledWith(member.symbol);
+  expect(calls.applyUpdate).not.toHaveBeenCalled();
+  expect(html()).toContain("已有来源绑定修订需重算");
+  expect(html()).toContain("不代表公告材料性已通过");
+  expect(html()).toContain("NEW_DISCLOSURES_REVIEW_REQUIRED");
+  calls.applyUpdate.mockResolvedValue(e1Reply());
+  const execute = button("执行本次E1更新（¥0）");
+  execute.props.onClick();
+  execute.props.onClick();
+  await settle();
+  expect(calls.applyUpdate).toHaveBeenCalledTimes(1);
+  expect(calls.applyUpdate).toHaveBeenCalledWith(member.symbol, check.check_id);
+  expect(nodes(panel()).some((n) => n.props.initialTaskId === E1_TASK_ID)).toBe(
+    true,
+  );
+});
+it("never exposes execution for non-ready plans, including evidence blocking", async () => {
+  await activePanel();
+  for (const status of [
+    "NO_RECALCULATION",
+    "F2_ONLY",
+    "INPUT_REQUIRED",
+    "BLOCKED",
+  ]) {
+    calls.reviewUpdate.mockResolvedValue(reviewCheck(status));
+    await button("复核变化并准备更新（¥0）").props.onClick();
+    await settle();
+    expect(html()).toContain("TEST_ONLY_EXISTING_REVISION");
+    expect(
+      nodes(panel()).some(
+        (n) => n.props.children === "执行本次E1更新（¥0）" && !n.props.disabled,
+      ),
+    ).toBe(false);
+  }
+  expect(calls.applyUpdate).not.toHaveBeenCalled();
+});
+it("recovers the history task without starting another E1", async () => {
+  calls.history.mockResolvedValue({
+    action: "no_order",
+    items: [
+      {
+        ...reviewCheck(),
+        e1_execution: { task_id: E1_TASK_ID, status: "SUCCESS" },
+      },
+    ],
+  });
+  await activePanel();
+  const link = nodes(panel()).find(
+    (n) =>
+      Array.isArray(n.props.children) &&
+      n.props.children.includes(E1_TASK_ID) &&
+      n.type === "button",
+  );
+  link.props.onClick();
+  expect(nodes(panel()).some((n) => n.props.initialTaskId === E1_TASK_ID)).toBe(
+    true,
+  );
+  expect(calls.applyUpdate).not.toHaveBeenCalled();
+});
+it("rejects mismatched apply receipts and invalid review boundaries without mounting tasks", async () => {
+  await activePanel();
+  calls.reviewUpdate.mockResolvedValue(reviewCheck());
+  await button("复核变化并准备更新（¥0）").props.onClick();
+  await settle();
+  calls.applyUpdate.mockResolvedValue({
+    ...e1Reply(),
+    check_id: "TEST_ONLY_WRONG",
+  });
+  await button("执行本次E1更新（¥0）").props.onClick();
+  await settle();
+  expect(nodes(panel()).some((n) => n.props.initialTaskId === E1_TASK_ID)).toBe(
+    false,
+  );
+  calls.reviewUpdate.mockResolvedValue({
+    ...reviewCheck(),
+    update_plan: { ...reviewCheck().update_plan, formal_eligibility: true },
+  });
+  await button("复核变化并准备更新（¥0）").props.onClick();
+  await settle();
+  expect(button("执行本次E1更新（¥0）").props.disabled).toBe(true);
+});
+
+it.each(["NO_RECALCULATION", "F2_ONLY"])(
+  "opens the already computed E1 from %s history without reapplying",
+  async (status) => {
+    const retained = reviewCheck(status);
+    retained.update_plan.reason_codes = ["E1_ALREADY_COMPUTED_FOR_SAME_INPUT"];
+    calls.history.mockResolvedValue({
+      action: "no_order",
+      items: [
+        {
+          ...retained,
+          e1_execution: {
+            task_id: E1_TASK_ID,
+            status: "SUCCESS",
+            currently_consumable: true,
+          },
+        },
+      ],
+    });
+    await activePanel();
+    expect(html()).toContain("E1_ALREADY_COMPUTED_FOR_SAME_INPUT");
+    expect(
+      nodes(panel()).some((n) => n.props.children === "执行本次E1更新（¥0）"),
+    ).toBe(false);
+    const link = nodes(panel()).find(
+      (n) =>
+        n.type === "button" &&
+        Array.isArray(n.props.children) &&
+        n.props.children.includes(E1_TASK_ID),
+    );
+    expect(link).toBeDefined();
+    expect(link.props.disabled).toBeFalsy();
+    link.props.onClick();
+    expect(
+      nodes(panel()).some((n) => n.props.initialTaskId === E1_TASK_ID),
+    ).toBe(true);
+    expect(calls.applyUpdate).not.toHaveBeenCalled();
+    expect(calls.reviewUpdate).not.toHaveBeenCalled();
+  },
+);

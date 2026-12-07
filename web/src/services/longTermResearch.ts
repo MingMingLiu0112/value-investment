@@ -1,4 +1,4 @@
-import { ApiError, getLocalSessionToken } from "./api";
+import { ApiError, getLocalSessionToken, type ValueWorkbenchTask } from "./api";
 
 export type MembershipStatus = "NOT_JOINED" | "ACTIVE" | "PAUSED" | "ARCHIVED";
 export type ManagedStatus = Exclude<MembershipStatus, "NOT_JOINED">;
@@ -13,7 +13,28 @@ export interface LongTermMember {
   updated_at: string | null;
 }
 
+export interface LongTermUpdatePlan {
+  status:
+    "E1_READY" | "NO_RECALCULATION" | "F2_ONLY" | "INPUT_REQUIRED" | "BLOCKED";
+  reason_codes: string[];
+  changed_fields: string[];
+  update_binding?: { path: string; sha256: string };
+  public_update?: {
+    task_id: string;
+    classification: string;
+    scan_from: string;
+    scan_to: string;
+  };
+  formal_eligibility: false;
+}
 export interface LongTermCheck {
+  update_plan?: LongTermUpdatePlan;
+  e1_execution?: {
+    task_id: string;
+    status?: string;
+    currently_consumable?: boolean;
+    result_binding?: { path: string; sha256: string } | null;
+  };
   check_id: string;
   symbol: string;
   checked_at: string;
@@ -23,9 +44,10 @@ export interface LongTermCheck {
     | "PRICE_REVIEW"
     | "RESEARCH_INPUT_CHANGED"
     | "BLOCKED";
-  scope: "REGISTERED_EVIDENCE_ONLY";
+  scope:
+    "REGISTERED_EVIDENCE_ONLY" | "REGISTERED_INPUT_AND_RETAINED_PUBLIC_UPDATE";
   model_cost_cny: 0;
-  modules: { module_id: string; activity: string; status: string }[];
+  modules?: { module_id: string; activity: string; status: string }[];
   research: Record<string, unknown>;
   e1: Record<string, unknown>;
   historical_e1?: Record<string, unknown> | null;
@@ -95,6 +117,16 @@ export const longTermResearch = {
     }),
   check: (symbol: string) =>
     request<LongTermCheck>(symbolPath(symbol) + "/check", "POST", {}),
+  reviewUpdate: (symbol: string) =>
+    request<LongTermCheck>(symbolPath(symbol) + "/review-update", "POST", {}),
+  applyUpdate: (symbol: string, check_id: string) =>
+    request<{
+      action: "no_order";
+      check_id: string;
+      task_id: string;
+      task: ValueWorkbenchTask;
+      reused: boolean;
+    }>(symbolPath(symbol) + "/apply-update", "POST", { check_id }),
   history: (symbol: string) =>
     request<{ items: LongTermCheck[]; action: "no_order" }>(
       symbolPath(symbol) + "/history",

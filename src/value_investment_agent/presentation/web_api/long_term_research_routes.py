@@ -1,9 +1,9 @@
 """Explicit local member/check writes; public reads never start research."""
 import json
-from fastapi import Request
+from fastapi import Request, BackgroundTasks
 from .local_auth import authorize, LocalAuthorizationError, AUTHORIZATION_REQUIRED
 from .value_workbench_routes import _reply, _body, _queries
-from ...application.research.long_term_review_v1 import LongTermReview
+from ...application.research.long_term_e1_handoff_v1 import LongTermE1Handoff
 
 BASE = '/api/v1/value/long-term-research'
 
@@ -19,7 +19,7 @@ def register_long_term_research_routes(api, *, project, sessions, port):
         return json.loads(response.body)
 
     def service():
-        return LongTermReview(project, native)
+        return LongTermE1Handoff(project, native)
 
     @api.get(BASE)
     def members(request: Request):
@@ -38,7 +38,7 @@ def register_long_term_research_routes(api, *, project, sessions, port):
             return _reply(dict(action='no_order', reason=str(e)), 422)
 
     @api.post(BASE + '/{symbol}/{operation}')
-    async def change(symbol: str, operation: str, request: Request):
+    async def change(symbol: str, operation: str, request: Request, background: BackgroundTasks):
         try:
             authorize(request, session=sessions, port=port)
         except LocalAuthorizationError as e:
@@ -47,6 +47,19 @@ def register_long_term_research_routes(api, *, project, sessions, port):
         try:
             _queries(request, set())
             body = await _body(request)
+            if operation == 'review-update' and body == {}:
+                from starlette.concurrency import run_in_threadpool
+                return _reply(await run_in_threadpool(service().review_update, symbol))
+            if operation == 'apply-update' and set(body) == {'check_id'}:
+                from starlette.concurrency import run_in_threadpool
+                import re
+                if not isinstance(body['check_id'], str) or not re.fullmatch('check-[0-9a-f]{32}', body['check_id']):
+                    raise ValueError('INVALID_CHANGE_REVIEW_ID')
+                svc = service()
+                result = await run_in_threadpool(svc.apply_update, symbol, body['check_id'])
+                if result['task']['status'] == 'QUEUED':
+                    background.add_task(svc.tasks.run, result['task_id'])
+                return _reply(result, 202)
             if operation == 'membership':
                 return _reply(service().membership(symbol, body))
             if operation == 'check' and body == {}:

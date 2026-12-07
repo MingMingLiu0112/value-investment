@@ -2311,6 +2311,38 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                                 summary="年度分配预案的股本基准、每股金额及年度合计已勾稽，未消费章节保留待核。",
                                 implication="预案、批准、实施与实际付款分别核验，不能重复扣除模型已有分配。")
                         elif (allow_quarterly_report and v3_financing_redemptions
+                              and event["title"].endswith("法律意见书")):
+                            from ...infrastructure.filings.shareholder_legal_opinion_v1 import (
+                                MEETING, parse_shareholder_legal_opinion,
+                            )
+                            legal_title = re.sub(r"\s+", "", event["title"])
+                            meeting_names = re.findall(MEETING, legal_title)
+                            if len(meeting_names) != 1:
+                                raise ValueError("SHAREHOLDER_LEGAL_OPINION_MEETING_TITLE_REQUIRED")
+                            anchor_windows = [dict(w, announcements=[e for e in w["announcements"]
+                                if re.sub(r"\s+", "", e["title"]).endswith(meeting_names[0] + "决议公告")])
+                                for w in windows]
+                            anchors = _operating_events(analysis, anchor_windows, now, read,
+                                page_cache=page_cache, v3_financing_redemptions=True)
+                            if len(anchors) != 1 or len(anchors[0]["facts"]) != 1:
+                                raise ValueError("SHAREHOLDER_LEGAL_OPINION_BOUND_MEETING_REQUIRED")
+                            anchor = dict(anchors[0]["facts"][0], title=anchors[0]["title"])
+                            # The older interim-dividend route wraps its terms and
+                            # omits the issuer identity needed for this pairing.
+                            # Reuse the complete resolution identity parser on the
+                            # same hash-verified original, without changing that route.
+                            from ...infrastructure.filings.shareholder_resolution_terms_v1 import parse_shareholder_resolution_terms
+                            anchor_pages = extract_pages(read(anchor["binding"]))
+                            anchor["terms"] = parse_shareholder_resolution_terms(
+                                anchor_pages, symbol=analysis["symbol"])
+                            expected_heading = anchor["terms"]["issuer_name"] + meeting_names[0] + "决议公告"
+                            if expected_heading not in re.sub(r"\s+", "", anchor_pages[0]):
+                                raise ValueError("SHAREHOLDER_LEGAL_OPINION_ANCHOR_MEETING_MISMATCH")
+                            terms = parse_shareholder_legal_opinion(pages, original_path=original,
+                                symbol=analysis["symbol"], meeting_anchor=anchor,
+                                published_date=published.isoformat())
+                            read(anchor["binding"])
+                        elif (allow_quarterly_report and v3_financing_redemptions
                               and re.search(r"董事会(?:第[一二三四五六七八九十]+次会议|临时会议)决议公告$", event["title"])):
                             from ...infrastructure.filings.board_resolution_terms_v1 import parse_board_resolution_terms
                             terms = parse_board_resolution_terms(pages, symbol=analysis["symbol"])
@@ -2397,6 +2429,7 @@ def _operating_events(analysis, windows, now, read, *, parser=None, page_cache=N
                                 "REPORTED_BOARD_RESOLUTION_TERMS": "BOARD_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
                                 "REPORTED_ANNUAL_DIVIDEND_PROPOSAL": "ANNUAL_PROPOSAL_NARRATIVE_COVERAGE_INCOMPLETE",
                                 "SHAREHOLDER_MEETING_RESOLUTION": "SHAREHOLDER_RESOLUTION_NARRATIVE_COVERAGE_INCOMPLETE",
+                                "REPORTED_SHAREHOLDER_MEETING_PROCEDURAL_LEGAL_OPINION": "SHAREHOLDER_LEGAL_OPINION_SIGNATURE_AND_CLAUSES_REVIEW_REQUIRED",
                             }.get(terms.get("event_type"), "PARENT_GUARANTEE_NARRATIVE_COVERAGE_INCOMPLETE"),
                             parsing_scope=terms.get("parsing_scope"),
                             unparsed_sections=deepcopy(terms.get("unparsed_sections", []))))
