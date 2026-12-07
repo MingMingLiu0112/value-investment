@@ -7,9 +7,9 @@
 | 从公开原件、全市场名单到可重放候选 | [`$vi-public-intake`](.agents/skills/vi-public-intake/SKILL.md) | A/B |
 | 企业类型、经营假设、股东现金、三情景估值 | [`$vi-valuation`](.agents/skills/vi-valuation/SKILL.md) | C/D2/F1 |
 | 受限 Agent 任务、预算、封存响应、恢复与重试 | [`$vi-research-tasks`](.agents/skills/vi-research-tasks/SKILL.md) | D1/G2 |
-| 新公司首编、公告触发、已有候选更新与冷重放 | [`$vi-research-lineage`](.agents/skills/vi-research-lineage/SKILL.md) | E1/E2 |
+| 新公司首编、公告核查与窗口接续、已有候选更新与冷重放 | [`$vi-research-lineage`](.agents/skills/vi-research-lineage/SKILL.md) | E1/E2 |
 | 五维价格对齐、分红事件和人工条件价门槛 | [`$vi-price-alignment`](.agents/skills/vi-price-alignment/SKILL.md) | F2 |
-| Web 实机验收、发布回退及模块透明度 | [`$vi-web-acceptance`](.agents/skills/vi-web-acceptance/SKILL.md) | G1/W1 |
+| Web 实机验收、旧任务解释、发布回退及模块透明度 | [`$vi-web-acceptance`](.agents/skills/vi-web-acceptance/SKILL.md) | G1/W1 |
 | 组合、风险、人工成交、分红现金及持有复核 | [`$vi-portfolio-risk`](.agents/skills/vi-portfolio-risk/SKILL.md) | S1–S4 |
 | 热点波段的独立验证、样本外与 Shadow | [`$vi-hotspot-validation`](.agents/skills/vi-hotspot-validation/SKILL.md) | HOTSPOT_SATELLITE |
 
