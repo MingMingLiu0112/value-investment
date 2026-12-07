@@ -98,7 +98,9 @@ def _task_id(value):
 
 
 def _task_read(service, task_id):
-    spec, state, binding = service._load(task_id, recover=False)
+    from ...application.research.task_state_read_lock_v1 import task_state_read_lock
+    with task_state_read_lock(service, task_id):
+        spec, state, binding = service._load(task_id, recover=False)
     result = service._view(spec, state, binding, datetime.now(timezone.utc))
     envelope = result.get('result')
     sealed_update = envelope.get('result') if isinstance(envelope, dict) else None
@@ -179,7 +181,9 @@ def _task_read(service, task_id):
             result['e1_review_context'] = dict(status='UNASSESSABLE',
                 reason=stage + ': ' + type(error).__name__ + ': ' + str(error),
                 action='no_order', approval_changed=False)
-    if service._load(task_id, recover=False)[2] != binding:
+    with task_state_read_lock(service, task_id):
+        current_binding = service._load(task_id, recover=False)[2]
+    if current_binding != binding:
         raise ValueError('TASK_CHANGED_DURING_PUBLIC_READ')
     return result
 
@@ -237,7 +241,9 @@ def _task_list(service, symbol, *, offset=0, limit=20):
 
 
 def _task_history(service, task_id):
-    _, state, head = service._load(task_id, recover=False)
+    from ...application.research.task_state_read_lock_v1 import task_state_read_lock
+    with task_state_read_lock(service, task_id):
+        _, state, head = service._load(task_id, recover=False)
     items = []
     binding = head
     while binding is not None:
@@ -246,7 +252,9 @@ def _task_history(service, task_id):
         row = service._bound(binding)
         items.append(dict(record_binding=binding, record=row))
         binding = row['previous']
-    if service._load(task_id, recover=False)[2] != head:
+    with task_state_read_lock(service, task_id):
+        current_head = service._load(task_id, recover=False)[2]
+    if current_head != head:
         raise ValueError('TASK_CHANGED_DURING_HISTORY_READ')
     return list(reversed(items))
 

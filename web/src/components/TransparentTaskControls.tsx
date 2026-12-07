@@ -57,6 +57,25 @@ export function taskFailure(cause: unknown) {
     );
   return "任务操作未完成，请核对来源、原生输入或运行限制后手动处理；不会自动重启任务。";
 }
+// Only retry a read interrupted by an active state publication, never task execution.
+export async function readWorkbenchTask(id: string, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await api.valueWorkbenchTask(id, signal);
+    } catch (cause) {
+      const transient =
+        cause instanceof ApiError &&
+        [409, 422, 503].includes(cause.status) &&
+        [
+          "TASK_STATE_READ_LOCK_BUSY",
+          "TASK_CHANGED_DURING_PUBLIC_READ",
+        ].includes(String(cause.detail));
+      if (!transient || attempt >= 5) throw cause;
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
 export function watchWorkbenchTask(
   symbol: string,
   id: string,
@@ -68,7 +87,7 @@ export function watchWorkbenchTask(
   const controller = new AbortController();
   const tick = async () => {
     try {
-      const value = await api.valueWorkbenchTask(id, controller.signal);
+      const value = await readWorkbenchTask(id, controller.signal);
       if (stopped) return;
       if (!validWorkbenchTask(value, symbol) || value.task_id !== id)
         throw new Error("TASK_BINDING_INVALID");
@@ -1115,8 +1134,7 @@ export function TransparentTaskControls({
     setError(undefined);
     setBusy(true);
     lock.current = true;
-    api
-      .valueWorkbenchTask(initialTaskId, controller.signal)
+    readWorkbenchTask(initialTaskId, controller.signal)
       .then((value) => {
         if (cancelled) return;
         if (
@@ -1322,7 +1340,7 @@ export function TransparentTaskControls({
         operation === "start"
           ? await api.createValueWorkbenchTask(createRequest())
           : operation === "refresh"
-            ? await api.valueWorkbenchTask(task!.task_id)
+            ? await readWorkbenchTask(task!.task_id)
             : await api.controlValueWorkbenchTask(
                 task!.task_id,
                 operation as "cancel" | "retry" | "resume",

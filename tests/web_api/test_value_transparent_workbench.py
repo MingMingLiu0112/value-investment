@@ -122,7 +122,11 @@ def e1_context_case(case, monkeypatch, *, damage=None, operation='RECOMPILE_REGI
     view = dict(operation=operation, symbol='000568', currently_consumable=consumable,
                 result=sealed, status='SUCCESS', action='no_order', formal_eligibility=False)
     head = dict(path='runtime/test-head.json', sha256='a' * 64)
+    task_directory = root / 'runtime' / 'TEST_ONLY_TASK'
+    task_directory.mkdir(parents=True, exist_ok=True)
+    (task_directory / 'state.lock').write_bytes(b'\0')
     service = SimpleNamespace(root=root,
+        _directory=lambda task_id: task_directory,
         _load=lambda *args, **kwargs: (dict(symbol='000568', operation=operation), {}, head),
         _view=lambda *args: deepcopy(view))
     monkeypatch.setattr(routes, '_task_service', lambda project: service)

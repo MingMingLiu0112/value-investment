@@ -1461,3 +1461,13 @@
 - 实施完成：新增LongTermE1Handoff薄适配，复用现有长期研究Repository及RECOMPILE_REGISTERED_E1任务；页面复核与执行分开，绑定精确修订前身，已成功同输入复用原任务。排队任务重验与复核/入队互斥已完成独立复核。
 - F2最小修复：V3分发新增完整6页法律意见程序文本读取，绑定同会议决议；签署、其他条款与经济材料性仍待核，质押原文比例冲突不放行。真实8752候选生产函数重放及原件Hash核验已执行。
 - 交付前验证：长期研究相关74项通过；后续新增排队三反例后的handoff17项通过；Web直接79项及TypeScript通过；F2定向69项含显式真实原件通过。最终CI/8001实际执行留待下方验收记录，不以组件测试代替。
+
+
+### 2026-12-07 实机E1执行与并发读取修复
+- 34e92c0a已发布8001，Core运行47789615639与Web47789615623通过；Core11777 passed/636 skipped，PostgreSQL作业通过，Web1953 passed/30 skipped，API644 passed/8 skipped。skip不计真实验收。
+- Edge从长期研究区域点击“复核变化并准备更新”再“执行本次E1更新”，产生check-2cfc78eeb923418089c1a45f217e799c及rt-9aa67af412f76887fdb90fbd318ab71a。原生三步完成，attempt0001，零模型调用/费用0元。
+- 已登记Q3压力修订实际重算：Bear13.2222→9.4466，Base31.8597、Bull44.4176不变。属于原有来源绑定假设的重算，不是今日新公告自动采纳，不写当前候选或主估值批准。
+- 整页刷新后找回同一任务与结果；再次复核check-b9cad543f0114459b4feffcc5c7e43f1返回E1_ALREADY_COMPUTED_FOR_SAME_INPUT，不重复运行。
+- 伊利check-5213938b8dd9448a9222ab5a3aa8f094明确REGISTERED_E1_PREDECESSOR_DIFFERS_FROM_CURRENT_RESEARCH；未启动错误前驱的E1。F2仍缺当前报价、完整股本行动链及同版本材料性复核，分红实际到账不被研究比较替代。
+- 实机发现任务发布新版本与head间隙会被GET误认中断。后继读取锁修复只保护读取，保留真正孤立版本必须显式恢复；不改被冻结Store，不在GET补写状态。
+- 证据固定目录：D:/GPTProject/value-investment/.tmp/review/long-term-e1-handoff-20261207。最终后继提交、CI与部署身份以delivery-receipt.json为准。

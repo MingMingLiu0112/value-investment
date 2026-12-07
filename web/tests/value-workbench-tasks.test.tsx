@@ -54,10 +54,11 @@ vi.mock("../src/services/api", async (original) => {
     },
   };
 });
-import { ApiError } from "../src/services/api";
+import { api, ApiError } from "../src/services/api";
 import {
   TransparentTaskControls,
   watchWorkbenchTask,
+  readWorkbenchTask,
   preparedTaskPayload,
   TaskRunFeedback,
 } from "../src/components/TransparentTaskControls";
@@ -233,7 +234,7 @@ it("reads history and existing task, retries to a new child and cancels through 
   await select();
   calls.read.mockResolvedValue(task({ status: "FAILED" }));
   await click("刷新所选任务");
-  expect(calls.read).toHaveBeenCalledWith(ID);
+  expect(calls.read).toHaveBeenCalledWith(ID, undefined);
   calls.history.mockResolvedValue({
     task_id: ID,
     action: "no_order",
@@ -897,4 +898,38 @@ it("loads an existing completed E1 into the shared result view without starting 
   expect(calls.start).not.toHaveBeenCalled();
   expect(calls.control).not.toHaveBeenCalled();
   if (typeof cleanup === "function") cleanup();
+});
+
+it("retries only state-publication reads without restarting a task", async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .spyOn(api, "valueWorkbenchTask")
+    .mockRejectedValueOnce(
+      new ApiError(422, "UNASSESSABLE", "TASK_STATE_READ_LOCK_BUSY"),
+    )
+    .mockResolvedValueOnce({ task_id: ID } as any);
+  try {
+    const pending = readWorkbenchTask(ID);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await pending).toEqual({ task_id: ID });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    vi.useRealTimers();
+  }
+});
+it("does not hide true orphan-state recovery errors", async () => {
+  const read = vi
+    .spyOn(api, "valueWorkbenchTask")
+    .mockRejectedValue(
+      new ApiError(422, "UNASSESSABLE", "EXPLICIT_RESUME_REQUIRED"),
+    );
+  try {
+    await expect(readWorkbenchTask(ID)).rejects.toThrow(
+      "EXPLICIT_RESUME_REQUIRED",
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    read.mockRestore();
+  }
 });

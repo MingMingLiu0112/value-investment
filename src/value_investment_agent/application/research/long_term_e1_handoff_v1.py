@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .long_term_review_v1 import LongTermReview, project_native, classify
 from .long_term_public_task_v1 import PublicUpdateTaskService
+from .task_state_read_lock_v1 import task_state_read_lock
 from ...infrastructure.valuation_observation.repository_v1 import digest
 
 OP = 'RECOMPILE_REGISTERED_E1'
@@ -62,7 +63,8 @@ class LongTermE1Handoff(LongTermReview):
                     key = _request_key(symbol, {'update_binding': ref})
                     task_id = 'rt-' + sha256(key.encode('utf-8')).hexdigest()[:32]
                     if (self.tasks._directory(task_id) / 'input.json').is_file():
-                        spec, state, binding = self.tasks._load(task_id, recover=False)
+                        with task_state_read_lock(self.tasks, task_id):
+                            spec, state, binding = self.tasks._load(task_id, recover=False)
                         if (spec['symbol'] != symbol or spec['operation'] != OP
                                 or spec['payload'] != {'update_binding': ref}):
                             raise ValueError('EXISTING_E1_TASK_IDENTITY_MISMATCH')
@@ -127,7 +129,8 @@ class LongTermE1Handoff(LongTermReview):
         link = self.repo.verified(ref)
         if link.get('symbol') != symbol or link.get('check_id') != check['check_id']:
             raise ValueError('E1_EXECUTION_LINK_IDENTITY_INVALID')
-        spec, state, binding = self.tasks._load(link['task_id'], recover=False)
+        with task_state_read_lock(self.tasks, link['task_id']):
+            spec, state, binding = self.tasks._load(link['task_id'], recover=False)
         if (spec['symbol'] != symbol or spec['operation'] != OP
                 or spec['payload'] != {'update_binding': check['update_plan']['update_binding']}):
             raise ValueError('E1_EXECUTION_TASK_INPUT_MISMATCH')

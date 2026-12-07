@@ -259,6 +259,7 @@ jobs:
           tests/test_parent_cash_archive_read_v1.py
           tests/test_long_term_review_v1.py
           tests/test_long_term_e1_handoff_v1.py
+          tests/web_api/test_value_task_read_lock.py
           tests/test_long_term_research_routes.py
           tests/test_long_term_public_update_v1.py
           tests/test_long_term_public_task_v1.py

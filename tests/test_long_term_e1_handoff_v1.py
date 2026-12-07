@@ -1,5 +1,6 @@
 """TEST_ONLY contracts; actual-source acceptance is recorded separately."""
 from copy import deepcopy
+from contextlib import nullcontext
 from pathlib import Path
 from hashlib import sha256
 from datetime import datetime, timezone
@@ -8,6 +9,15 @@ import pytest
 from value_investment_agent.application.research.long_term_e1_handoff_v1 import LongTermE1Handoff
 from value_investment_agent.infrastructure.valuation_observation.repository_v1 import digest
 from test_long_term_review_v1 import root, native, join
+
+
+@pytest.fixture(autouse=True)
+def test_only_read_lock(monkeypatch):
+    from value_investment_agent.application.research import long_term_e1_handoff_v1 as module
+    actual = module.task_state_read_lock
+    def lock(service, task_id):
+        return nullcontext() if isinstance(service, Tasks) else actual(service, task_id)
+    monkeypatch.setattr(module, "task_state_read_lock", lock)
 
 
 class Tasks:
@@ -21,6 +31,7 @@ class Tasks:
         self.calls = 0
         self.public = None
 
+    def _lock(self, directory): return nullcontext()
     def _directory(self, task_id): return self.root/'runtime/test-only-tasks'/task_id
     def _previous(self, symbol): return self.public
     def _binding(self, path): return {'path':str(path), 'sha256':'d'*64}
