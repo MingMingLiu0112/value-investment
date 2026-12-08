@@ -249,6 +249,44 @@ def _native_basis_fields(analysis, start, end, now, native_sources, read, cache,
                     "FULL_INTERIM_REPORT_IDENTITY_REQUIRED", "INTERIM_FIELD_MISSING_OR_AMBIGUOUS"
                 }:
                     raise
+                # The existing SZ full-report decoder supplies dated field
+                # observations, not the richer SSE action/distribution contract.
+                # Route only an unsupported identity layout, never a rejected
+                # quantity/date/table from an already recognized report.
+                native_pages = cache[sha]
+                if (str(legacy_error) == "FULL_INTERIM_REPORT_IDENTITY_REQUIRED"
+                        and isinstance(native_pages, (list, tuple)) and native_pages
+                        and re.match(r".+?股份(?:有限公司|公司)20[0-9]{2}年半年度报告",
+                                     re.sub(r"\s+", "", unicodedata.normalize("NFKC", native_pages[0])))):
+                    from ...infrastructure.filings.native_capital_observation_v1 import parse_native_capital_observation
+
+                    observation = parse_native_capital_observation(native_pages, symbol=analysis["symbol"])
+                    if (observation.get("status") != "VERIFIED"
+                            or observation.get("symbol") != analysis["symbol"]
+                            or observation.get("report_kind") != "interim"
+                            or observation.get("action") != "no_order"):
+                        raise ValueError("NATIVE_REPORT_FIELD_OBSERVATION_IDENTITY_INVALID")
+                    quantity = Decimal(str(observation.get("ordinary_shares")))
+                    if not quantity.is_finite() or quantity <= 0 or quantity != quantity.to_integral_value():
+                        raise ValueError("NATIVE_REPORT_EXACT_SHARE_QUANTITY_REQUIRED")
+                    report_end = _day(observation["period_end"])
+                    if report_end > published:
+                        raise ValueError("NATIVE_REPORT_PERIOD_AFTER_PUBLICATION")
+                    fact_id = "cninfo:" + parsed_url.path.rsplit("/", 1)[1].split(".")[0]
+                    consumed = binding in analysis["source_bindings"] and any(
+                        a.get("source_id") == fact_id and a.get("field") == "ordinary_shares"
+                        and a.get("period_end") == observation["period_end"] and a.get("unit") == "shares"
+                        and a.get("source_value") == observation["ordinary_shares"]
+                        for a in analysis.get("official_fact_anchors", []))
+                    if report_end == start and (not consumed or quantity != Decimal(
+                            analysis["consumed_operating_inputs"]["ordinary_shares"])):
+                        raise ValueError("NATIVE_REPORT_NOT_MATCHED_TO_CONSUMED_OPENING_FACT")
+                    result["reports"].append(dict(**source, terms=observation,
+                        published_date=published.isoformat(), consumed_opening_fact=consumed and report_end == start,
+                        status="NATIVE_REPORT_FIELDS_VERIFIED"))
+                    # Do not reinterpret restricted-share cancellation as a new
+                    # interval action, or declared distributions as paid cash.
+                    continue
                 page_values = cache[sha].values() if isinstance(cache[sha], dict) else cache[sha]
                 if any(re.search(r"三、\s*股份总数\s*[0-9]", unicodedata.normalize("NFKC", p)) for p in page_values):
                     raise
@@ -843,8 +881,15 @@ def _cash_only_native_continuity(analysis, start, end, now, native_sources, read
             interval_proof=False)
         checkpoints.append(point)
         if report_fields and terms.get("cancelled_shares") is not None:
-            gross = Decimal(str(terms["cancelled_shares"]))
-            if not gross.is_finite() or gross < 0 or gross != gross.to_integral_value():
+            try:
+                gross = Decimal(str(terms["cancelled_shares"]))
+            except (ValueError, TypeError, ArithmeticError):
+                gross = None
+            if gross is None:
+                pending.append(dict(reason="NATIVE_GROSS_ACTION_QUANTITY_UNVERIFIED",
+                    cancelled_shares=terms["cancelled_shares"], effective_date=None,
+                    completed_by=terms["period_end"], source_binding=deepcopy(report["binding"])))
+            elif not gross.is_finite() or gross < 0 or gross != gross.to_integral_value():
                 conflicts.append(dict(reason="NATIVE_REPORT_GROSS_SHARE_QUANTITY_INVALID",
                                       source_binding=deepcopy(report["binding"])))
             elif gross > 0 and _day(terms["period_end"]) > start:
@@ -893,6 +938,8 @@ def _cash_only_native_continuity(analysis, start, end, now, native_sources, read
         "INTERIM_CAPITAL_ROLLFORWARD_CONFLICT", "INTERIM_CANCELLATION_DIFFERS_FROM_CAPITAL_TABLE",
         "SSE_CHECKPOINT_REPORT_SHARE_CHANGE_OR_CONFLICT", "SSE_CHECKPOINT_TREASURY_EXCEEDS_TOTAL",
         "SSE_CHECKPOINT_SHARE_QUANTITY_INVALID",
+        "NATIVE_SHARE_ROLLFORWARD_CONFLICT", "NATIVE_CANCELLATION_SHARE_TABLE_CONFLICT",
+        "NATIVE_STATEMENT_REPORT_PERIOD_CONFLICT", "NATIVE_CANCELLATION_PERIOD_OR_AMOUNT_CONFLICT",
     }
     for source in native["unresolved_sources"]:
         if source.get("reason") in explicit_conflicts:

@@ -1471,3 +1471,14 @@
 - 伊利check-5213938b8dd9448a9222ab5a3aa8f094明确REGISTERED_E1_PREDECESSOR_DIFFERS_FROM_CURRENT_RESEARCH；未启动错误前驱的E1。F2仍缺当前报价、完整股本行动链及同版本材料性复核，分红实际到账不被研究比较替代。
 - 实机发现任务发布新版本与head间隙会被GET误认中断。后继读取锁修复只保护读取，保留真正孤立版本必须显式恢复；不改被冻结Store，不在GET补写状态。
 - 证据固定目录：D:/GPTProject/value-investment/.tmp/review/long-term-e1-handoff-20261207。最终后继提交、CI与部署身份以delivery-receipt.json为准。
+
+
+### 2026-12-08 后继部署验收与缺件恢复
+- 69dc96c0最终Core47796301231、Web47796301130成功；Core11788 passed/637 skipped，Web1955 passed/30 skipped，API655 passed/9 skipped，新增读锁测试确实在Core显式命令中。skip不计真实验收。
+- 8001后端及前端构建仍为69dc96c0，原行为配置差异和历史正式发布限制保留。默认Browser Use返回insufficient_credits；本轮遵循用户要求不调用Computer Use，不声称最终浏览器验收通过。
+- 伊利旧任务规格缺件已在vf1找到同Hash原件，按原路径恢复公开依赖；不改注册、不重签，结果见restore-20261208.json。
+- 本轮下一最小CODE_GAP：_native_basis_fields遗漏既有深市native capital parser；同一000568半年报已能核验1471901463股却被共享入口按SSE版式拒绝。只补分发及原件消费测试，不将期初股份升级为跨日连续性，不重复扣期初注销。
+
+- 恢复完成：伊利9件与旧登记汾酒3件仅复制同Hash原件；分别37/46项依赖核验通过。_companies及8001实际API恢复REGISTERED_ENTRIES，actual_registered_company测试1passed。原配置字节/mtime均不变，未发起新公司研究。
+
+- 深市分发及消费者修复完成：新增冲突原因继续阻断连续性，注销数量UNKNOWN保留不足不补零。最终50passed/226deselected/0skip，含真实原件消费；独审2项反例通过。页面结构18项与TypeScript通过。最新发布及浏览器状态以本轮交付回执为准。
