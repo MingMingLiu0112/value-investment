@@ -1307,9 +1307,9 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
                 parsed = _cash_terms(cache[next(iter(hashes))], analysis["symbol"])
             except ValueError as error:
                 parse_error = str(error)
-                from ...infrastructure.filings.szse_cash_entitlement import parse_mixed_cash_entitlement
+                from .f2_cash_entitlement_v2 import read_f2_cash_entitlement
                 try:
-                    entitlement = parse_mixed_cash_entitlement(cache[next(iter(hashes))], symbol=analysis["symbol"])
+                    entitlement = read_f2_cash_entitlement(cache[next(iter(hashes))], symbol=analysis["symbol"])
                 except ValueError:
                     pass
         if entitlement is not None:
@@ -1546,9 +1546,9 @@ def _reconcile(root, analysis, ref, end, windows, now, read, source_windows=(), 
             try:
                 terms = _cash_terms(pages, analysis["symbol"])
             except ValueError:
-                from ...infrastructure.filings.szse_cash_entitlement import parse_mixed_cash_entitlement
+                from .f2_cash_entitlement_v2 import read_f2_cash_entitlement
 
-                terms = parse_mixed_cash_entitlement(pages, symbol=analysis["symbol"])
+                terms = read_f2_cash_entitlement(pages, symbol=analysis["symbol"])
                 term_field = "native_entitlement_only"
                 payment_field = "clearing_house_scheduled_payment_date"
             publication = datetime.fromisoformat(event["published_at"]).astimezone(CHINA).date()

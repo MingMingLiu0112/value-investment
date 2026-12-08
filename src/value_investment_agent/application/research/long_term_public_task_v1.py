@@ -20,6 +20,8 @@ from ..product.common import require_inside, write_new_bytes
 OP = 'LONG_TERM_PUBLIC_UPDATE'
 OPERATION_MODULES = dict(old.OPERATION_MODULES, LONG_TERM_PUBLIC_UPDATE='A')
 CATALOG = 'config/long-term-research-v1.json'
+E1 = 'RECOMPILE_REGISTERED_E1'
+E1_SCHEMA = 'parent-owner-distribution-update-v1'
 
 
 def _source_contract(operation):
@@ -32,6 +34,8 @@ def _source_contract(operation):
         'infrastructure/screening/public_refresh_transport_v1.py',
         'infrastructure/filings/official_pdf.py', 'disclosures.py', 'event_scan.py',
     ]
+    if operation == E1:
+        names.append('application/research/parent_owner_distribution_update_v1.py')
     for name in names:
         key = 'src/value_investment_agent/' + name
         contract['files'][key] = base._hash((root / key).read_bytes())
@@ -39,6 +43,28 @@ def _source_contract(operation):
 
 
 class PublicUpdateTaskService(old.TransparentTaskService):
+    def _distribution_e1(self, operation, payload):
+        return (operation == E1 and isinstance(payload, dict)
+                and isinstance(payload.get('update_binding'), dict)
+                and self._bound(payload['update_binding']).get('schema_version') == E1_SCHEMA)
+
+    def _registered_e1_inputs(self, symbol, update_binding):
+        update = self._bound(update_binding)
+        if update.get('schema_version') != E1_SCHEMA:
+            return super()._registered_e1_inputs(symbol, update_binding)
+        from ..product.first_research_update_view_v1 import REGISTRY, SCHEMA
+        from .parent_owner_distribution_update_v1 import replay_parent_owner_distribution_update, _current
+        registry = self._bound(self._binding(self.root / REGISTRY))
+        if (registry.get('schema_version') != SCHEMA or registry.get('action') != 'no_order'
+                or registry['cases'].get(symbol) != update_binding):
+            raise ValueError('EXACT_REGISTERED_E1_UPDATE_REQUIRED')
+        verified = replay_parent_owner_distribution_update(root=self.root,
+            update_binding=update_binding, now=base._now())
+        if verified['symbol'] != symbol:
+            raise ValueError('REGISTERED_E1_SCOPE_MISMATCH')
+        _current(self.root, symbol, verified['predecessor_binding'])
+        return verified, verified['successor_spec_binding']
+
     def capabilities(self):
         result = super().capabilities()
         result['operations'].append(dict(operation=OP, enabled=True, network_authorization_required=True))
@@ -205,7 +231,7 @@ class PublicUpdateTaskService(old.TransparentTaskService):
 
     def create(self, *, symbol, operation, payload, request_key, timeout_seconds=300,
                now=None, actor_context=None, _parent=None):
-        if operation != OP:
+        if operation != OP and not self._distribution_e1(operation, payload):
             return super().create(symbol=symbol, operation=operation, payload=payload, request_key=request_key, timeout_seconds=timeout_seconds, now=now, actor_context=actor_context, _parent=_parent)
         from .long_term_review_v1 import LongTermReview
         if LongTermReview(self.root)._state(symbol)['status'] != 'ACTIVE':
@@ -243,7 +269,7 @@ class PublicUpdateTaskService(old.TransparentTaskService):
 
     def _execute(self, spec, attempt):
         """Isolate native IO; timeout preserves raw logs/artifacts, no request cancellation."""
-        if spec['operation'] != OP:
+        if spec['operation'] != OP and not self._distribution_e1(spec['operation'], spec['payload']):
             return super()._execute(spec, attempt)
         input_path = self._directory(spec['task_id']) / 'input.json'
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONIOENCODING='utf-8')
@@ -288,13 +314,31 @@ def _worker(root, input_path, attempt):
     service = PublicUpdateTaskService(Path(root))
     path = require_inside(service.base, Path(input_path), 'public update input')
     spec = json.loads(path.read_bytes())
-    if spec['operation'] != OP or path != service._directory(spec['task_id']) / 'input.json':
+    is_e1 = service._distribution_e1(spec['operation'], spec['payload'])
+    if (spec['operation'] != OP and not is_e1) or path != service._directory(spec['task_id']) / 'input.json':
         raise ValueError('EXACT_PUBLIC_UPDATE_TASK_REQUIRED')
     _, invalid, reason = service._check(spec, base._now())
     if invalid:
         raise ValueError(reason)
     attempt = require_inside(service._directory(spec['task_id']) / 'attempts', Path(attempt), 'owned attempt')
     payload = spec['payload']
+    if is_e1:
+        from .parent_owner_distribution_update_v1 import build_parent_owner_distribution_update
+        update, revised = service._registered_e1_inputs(spec['symbol'], payload['update_binding'])
+        built = build_parent_owner_distribution_update(root=service.root,
+            predecessor_binding=update['predecessor_binding'], successor_spec_binding=revised,
+            change_binding=update['change_binding'], output_dir=attempt / 'e1-recompilation',
+            now=base._now())
+        envelope = dict(operation=E1, outcome='SUCCESS', result=built['update'],
+            artifact_bindings=[payload['update_binding'], built['update_binding'],
+                built['update']['predecessor_binding'], built['update']['successor_binding']],
+            action='no_order', formal_eligibility=False, current_published=False,
+            approval_changed=False, new_llm_calls=0)
+        _, invalid, reason = service._check(spec, base._now())
+        if invalid:
+            raise ValueError(reason)
+        write_new_bytes(attempt / 'native-result.json', base._bytes(envelope))
+        return
     previous = service._bound(payload['previous_update_binding'])['result'] if payload['previous_update_binding'] else None
     company = service._bound(payload['catalog_binding'])['companies'][spec['symbol']]
     with old._refresh_public_io(service, spec, attempt):

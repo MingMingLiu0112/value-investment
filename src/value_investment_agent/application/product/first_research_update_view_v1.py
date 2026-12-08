@@ -44,7 +44,7 @@ def read_first_research_update(*, root: Path, symbol: str, now: datetime,
         if ref is None:
             return base
         update = _bound(root, ref, "E1 update")
-        if (update.get("schema_version") not in {"first-research-input-update-v1", "first-research-input-update-v2", "direct-owner-cash-update-v1"}
+        if (update.get("schema_version") not in {"first-research-input-update-v1", "first-research-input-update-v2", "direct-owner-cash-update-v1", "parent-owner-distribution-update-v1"}
                 or update.get("symbol") != symbol or update.get("action") != "no_order"
                 or update.get("status") != "SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW"
                 or any(update.get(key) is not False for key in
@@ -58,6 +58,16 @@ def read_first_research_update(*, root: Path, symbol: str, now: datetime,
         relation = ("SUCCESSOR" if displayed_binding == update["successor_binding"]
                     else "PREDECESSOR" if displayed_binding == update["predecessor_binding"]
                     else None)
+        if update["schema_version"] == "parent-owner-distribution-update-v1":
+            from ..research.parent_owner_distribution_update_v1 import replay_parent_owner_distribution_update
+            verified = replay_parent_owner_distribution_update(root=root, update_binding=ref, now=now)
+            return dict(base, status="SOURCE_BOUND_CONDITIONAL_SUCCESSOR",
+                displayed_version_role=relation,
+                **{key: verified[key] for key in (
+                    "changed_input_fields", "change_rationale", "countercase", "yearly_changes",
+                    "predecessor_input_fingerprint", "successor_input_fingerprint",
+                    "predecessor_valuation", "successor_valuation", "valuation_changed",
+                    "research_as_of", "financial_basis", "source_bindings", "scope")})
         if update["schema_version"] == "direct-owner-cash-update-v1":
             from ..research.agent_review.web_research import _binding
             from ..research.direct_owner_cash_update_v1 import replay_direct_owner_cash_update
