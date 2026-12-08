@@ -1,4 +1,6 @@
 import { Alert, Card } from "antd";
+import { useState } from "react";
+import { Link } from "@umijs/max";
 import type {
   ValueWorkbenchResponse,
   ValueWorkbenchSection,
@@ -9,7 +11,10 @@ import type {
 import type { CompanyProfile } from "./CompanyProfilePanel";
 import { CompanyProfileView } from "./CompanyProfilePanel";
 import { OperatingAssumptionDraftView } from "./OperatingAssumptionDraftPanel";
-import { FirstResearchInputView } from "./FirstResearchInputPanel";
+import {
+  FirstResearchInputPanel,
+  FirstResearchInputView,
+} from "./FirstResearchInputPanel";
 import { MainValuationRevalidationPanel } from "./MainValuationRevalidationPanel";
 import {
   OperatingDriverBridgeView,
@@ -303,8 +308,8 @@ function Content({
     return (
       <>
         <Alert
-          type="warning"
-          message="当前价格不可比：尚未取得经济采用与当前资本、分配、事件、财务及合格报价的同版本对齐。条件研究值不是当前买价。"
+          type="info"
+          message="以下是各研究版本留存的价格状态。展开“核验已登记研究的当前价格”读取最新核验结果；旧状态不覆盖本次核验，也不代表交易批准。"
         />
         {Object.entries(native).map(([name, value]) => {
           const row = obj(value),
@@ -319,7 +324,7 @@ function Content({
                 {row.financial_basis || row.valuation_date || "未提供"}
                 ；最新实际期间：{row.latest_actual_period || "未提供"}；主区间：
                 {row.main_range_adopted === true ? "须另核批准" : "未采用"}
-                ；当前可比：
+                ；留存的比较状态：
                 {row.current_comparable === true ? "须另核资格" : "未证明"}。
               </p>
               <ul>
@@ -365,7 +370,16 @@ function Content({
   if (section.id === "continuity")
     return (
       <p>
-        此公开工作台不读取账户、持仓或成交。没有个人上下文，不展示个人买卖数量或虚构持有结论。
+        公开研究区不读取账户。打开本机组合后可查看已确认持仓、风险和持有逻辑。
+        <Link
+          to={
+            "/portfolio?symbol=" +
+            encodeURIComponent(symbol) +
+            "&strategy=value#portfolio-positions"
+          }
+        >
+          前往持仓跟踪
+        </Link>
       </p>
     );
   if (section.id === "evidence")
@@ -382,6 +396,36 @@ function Content({
     );
   return <p>当前缺少可核验内容，请查看本节缺口；不以源码位置充当投资解释。</p>;
 }
+function registeredReceiptSha(value: ValueWorkbenchResponse) {
+  const valuation = value.sections.find(
+    (section) => section.id === "valuation",
+  );
+  const firstInput = obj(obj(valuation?.data?.native_results).first_input);
+  const sha = obj(firstInput.receipt_binding).sha256;
+  return typeof sha === "string" ? sha : undefined;
+}
+
+function RegisteredPriceReview({
+  symbol,
+  receiptSha,
+}: {
+  symbol: string;
+  receiptSha?: string;
+}) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details onToggle={(event) => setOpened(event.currentTarget.open)}>
+      <summary>核验已登记研究的当前价格</summary>
+      {opened && (
+        <FirstResearchInputPanel
+          symbol={symbol}
+          expectedReceiptSha={receiptSha}
+        />
+      )}
+    </details>
+  );
+}
+
 export function ValueWorkbenchSections({
   value,
   symbol,
@@ -475,6 +519,13 @@ export function ValueWorkbenchSections({
                     ))}
                   </ul>
                 }
+              />
+            )}
+            {section.id === "price" && (
+              <RegisteredPriceReview
+                key={symbol}
+                symbol={symbol}
+                receiptSha={registeredReceiptSha(value)}
               />
             )}
             {section.status === "UNASSESSABLE" ? (

@@ -1,4 +1,5 @@
 import type React from "react";
+import { formatUnitPrice } from "../utils/format";
 import { MainValuationRevalidationPanel } from "./MainValuationRevalidationPanel";
 import { amount as researchAmount } from "./FirstResearchInputPanel";
 import { Readable } from "./LiveOperatingResearchPanel";
@@ -56,6 +57,25 @@ export function taskFailure(cause: unknown) {
     );
   return "任务操作未完成，请核对来源、原生输入或运行限制后手动处理；不会自动重启任务。";
 }
+// Only retry a read interrupted by an active state publication, never task execution.
+export async function readWorkbenchTask(id: string, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await api.valueWorkbenchTask(id, signal);
+    } catch (cause) {
+      const transient =
+        cause instanceof ApiError &&
+        [409, 422, 503].includes(cause.status) &&
+        [
+          "TASK_STATE_READ_LOCK_BUSY",
+          "TASK_CHANGED_DURING_PUBLIC_READ",
+        ].includes(String(cause.detail));
+      if (!transient || attempt >= 5) throw cause;
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
 export function watchWorkbenchTask(
   symbol: string,
   id: string,
@@ -67,7 +87,7 @@ export function watchWorkbenchTask(
   const controller = new AbortController();
   const tick = async () => {
     try {
-      const value = await api.valueWorkbenchTask(id, controller.signal);
+      const value = await readWorkbenchTask(id, controller.signal);
       if (stopped) return;
       if (!validWorkbenchTask(value, symbol) || value.task_id !== id)
         throw new Error("TASK_BINDING_INVALID");
@@ -103,14 +123,24 @@ export const SIMULATION_FIELDS: Record<
   },
 };
 const OPERATION_LABELS: Record<string, string> = {
+  LONG_TERM_PUBLIC_UPDATE: "更新本公司公共公告",
   FRESH_PUBLIC_SCAN: "更新公开初筛",
   VALUE_RESEARCH_REFRESH: "自动筛选与研究补证",
   REPLAY_SELECTION: "重放已绑定筛选",
   RECALCULATE_MAIN: "重算条件估值",
+  RECOMPILE_REGISTERED_E1: "重算已登记研究修订（E1）",
   SIMULATE_ASSUMPTIONS: "调整假设并独立模拟",
   VERIFY_EVIDENCE: "核验原件闭包",
   REVIEW_NOTE: "追加人工复核意见（非批准）",
 };
+function validScanWindow(from: unknown, to: unknown): boolean {
+  const valid = (value: unknown): value is string =>
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+  return valid(from) && valid(to) && from <= to;
+}
 export function preparedTaskPayload(
   row: PreparedWorkbenchOperation | undefined,
   options: {
@@ -126,6 +156,29 @@ export function preparedTaskPayload(
   if (!row?.enabled || !row.prepared_payload)
     throw new Error("请先读取服务端绑定；当前操作输入不可用");
   const payload = { ...row.prepared_payload };
+  if (row.operation === "LONG_TERM_PUBLIC_UPDATE") {
+    const binding = payload.previous_update_binding as Record<
+      string,
+      unknown
+    > | null;
+    if (
+      row.module_id !== "A" ||
+      payload.network_authorized !== false ||
+      !validScanWindow(payload.scan_from, payload.scan_to) ||
+      !(
+        binding === null ||
+        (binding &&
+          typeof binding.path === "string" &&
+          binding.path.trim() &&
+          typeof binding.sha256 === "string" &&
+          /^[a-f0-9]{64}$/i.test(binding.sha256))
+      )
+    )
+      throw new Error("公共公告更新绑定或扫描窗口不符，请重新读取服务端输入");
+    if (!options.network)
+      throw new Error("需明确允许本次联网更新本公司公共公告");
+    return { ...payload, network_authorized: true };
+  }
   if (
     row.operation === "FRESH_PUBLIC_SCAN" ||
     row.operation === "VALUE_RESEARCH_REFRESH"
@@ -336,6 +389,159 @@ function TaskSelectionResult({ data }: { data: Record<string, any> }) {
     </section>
   );
 }
+function PublicUpdateResult({
+  data,
+  symbol,
+}: {
+  data: Record<string, any>;
+  symbol: string;
+}) {
+  const classifications: Record<string, string> = {
+    NEW_DISCLOSURES_REVIEW_REQUIRED: "新增、变更或消失公告，需人工复核",
+    NO_NEW_DISCLOSURES: "本窗口未发现新增或变更公告",
+    BLOCKED: "公共公告更新受阻",
+  };
+  const rows = data.announcements;
+  const observationBasis =
+    typeof data.observation_basis === "string"
+      ? data.observation_basis.trim()
+      : "";
+  const newCountBasis =
+    typeof data.new_count_basis === "string" ? data.new_count_basis.trim() : "";
+  const firstObservation = observationBasis.startsWith("FIRST");
+  const missingIds =
+    data.missing_announcement_ids === undefined
+      ? []
+      : data.missing_announcement_ids;
+  const validCount = (count: unknown, change: string) =>
+    (data.classification === "BLOCKED" && count === null) ||
+    (Number.isInteger(count) &&
+      (count as number) >= 0 &&
+      count === rows.filter((row: any) => row.change === change).length);
+  const valid =
+    data.schema_version === "long-term-public-update-v1" &&
+    data.symbol === symbol &&
+    data.action === "no_order" &&
+    data.e1_recomputed === false &&
+    validScanWindow(data.scan_from, data.scan_to) &&
+    Object.prototype.hasOwnProperty.call(
+      classifications,
+      data.classification,
+    ) &&
+    typeof data.coverage_verified === "boolean" &&
+    typeof data.scope === "string" &&
+    !!data.scope.trim() &&
+    typeof data.next_action === "string" &&
+    !!data.next_action.trim() &&
+    Array.isArray(data.reason_codes) &&
+    data.reason_codes.every((v: unknown) => typeof v === "string") &&
+    Array.isArray(rows) &&
+    rows.every(
+      (row: any) =>
+        row &&
+        ["announcement_id", "title", "published_at", "source_url"].every(
+          (key) => typeof row[key] === "string" && !!row[key].trim(),
+        ) &&
+        Array.isArray(row.evidence_refs) &&
+        ["NEW", "CHANGED", "UNCHANGED"].includes(row.change),
+    ) &&
+    Array.isArray(missingIds) &&
+    missingIds.every((id: unknown) => typeof id === "string" && !!id.trim()) &&
+    validCount(data.new_count, "NEW") &&
+    validCount(data.changed_count, "CHANGED") &&
+    (data.classification !== "NO_NEW_DISCLOSURES" ||
+      (data.coverage_verified === true &&
+        data.new_count === 0 &&
+        data.changed_count === 0 &&
+        missingIds.length === 0)) &&
+    (data.classification !== "NEW_DISCLOSURES_REVIEW_REQUIRED" ||
+      data.new_count + data.changed_count > 0 ||
+      missingIds.length > 0);
+  if (!valid)
+    return (
+      <Alert
+        type="warning"
+        message="公共公告结果合同不符，不能据此判断有无新公告；请核对任务原始错误与来源。"
+      />
+    );
+  return (
+    <section aria-label="本公司公共公告更新结果">
+      <h4>{classifications[data.classification]}</h4>
+      <p>
+        扫描窗口：{data.scan_from} 至 {data.scan_to}；公告数量：{rows.length}
+        ；新增：{data.new_count === null ? "未知" : data.new_count}；变更：
+        {data.changed_count === null ? "未知" : data.changed_count}。
+      </p>
+      <p>
+        覆盖核验：
+        {data.coverage_verified ? "已核验" : "未完成，不能排除遗漏公告"}；范围：
+        {data.scope}
+      </p>
+      <p>
+        具体原因：
+        {data.reason_codes.length
+          ? data.reason_codes.join("；")
+          : "未报告失败原因"}
+      </p>
+      {(data.classification === "BLOCKED" || !data.coverage_verified) && (
+        <p>
+          影响：本次更新未能证明扫描窗口完整，不能得出无新公告结论；已有研究未自动更新。
+        </p>
+      )}
+      {missingIds.length > 0 && (
+        <p>
+          原公告消失 ID：{missingIds.join("、")}
+          ；需人工核对来源与覆盖，不能据此认定公告已撤回。
+        </p>
+      )}
+      <p>
+        {firstObservation
+          ? "首次观察窗口：NEW 表示首次观察到该公告，不代表相对历史窗口新增。"
+          : observationBasis
+            ? "比较观察窗口：NEW 表示相对已绑定比较依据首次观察到的公告。"
+            : "未提供观察依据，不能确定是否为首次窗口；NEW 仅表示首次观察到的公告。"}
+        均不表示今日新发布，发布时间以公告为准。
+      </p>
+      <p>
+        观察依据：{observationBasis || "未提供"}；新增计数依据：
+        {newCountBasis || "未提供"}。
+      </p>
+      <p>下一步：{data.next_action}</p>
+      <p>
+        无新公告不代表投资论点有效；新增或变更公告需人工复核。不自动重算
+        E1、不触发 G3、不下单；新增 LLM 调用 0。
+      </p>
+      <ul>
+        {rows.map((row: any, index: number) => {
+          let href: string | undefined;
+          try {
+            const url = new URL(row.source_url);
+            if (["https:", "http:"].includes(url.protocol)) href = url.href;
+          } catch {
+            /* Keep invalid source URLs visible as text only. */
+          }
+          return (
+            <li key={index}>
+              {row.title} · {row.announcement_id} · {row.published_at} ·{" "}
+              {row.change}{" "}
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  公告来源
+                </a>
+              ) : (
+                <span>来源链接无效：{row.source_url}</span>
+              )}
+              <details>
+                <summary>证据引用</summary>
+                <Readable value={row.evidence_refs} />
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 export function TransparentTaskResult({
   task,
   parameterLabels = SIMULATION_FIELDS,
@@ -380,6 +586,104 @@ export function TransparentTaskResult({
     );
   let body: React.ReactNode;
   switch (task.operation) {
+    case "LONG_TERM_PUBLIC_UPDATE":
+      body = <PublicUpdateResult data={data} symbol={task.symbol} />;
+      break;
+    case "RECOMPILE_REGISTERED_E1": {
+      if (
+        data.status !== "SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW" ||
+        data.action !== "no_order" ||
+        data.formal_eligibility !== false ||
+        data.main_range_adopted !== false ||
+        data.price_admitted !== false
+      ) {
+        body = (
+          <Alert type="warning" message="E1 重算尚未形成可复核的后继版本" />
+        );
+        break;
+      }
+      const before = resultObject(data.predecessor_valuation);
+      const after = resultObject(data.successor_valuation);
+      const context = resultObject(
+        (task as unknown as Record<string, unknown>).e1_review_context,
+      );
+      const contextVerified = context.status === "VERIFIED";
+      const contextText = (value: unknown): string | undefined =>
+        typeof value === "string" && value.trim()
+          ? value
+          : Array.isArray(value) &&
+              value.length > 0 &&
+              value.every((item) => typeof item === "string" && !!item.trim())
+            ? value.join("；")
+            : undefined;
+      const reason =
+        contextText(data.change_reason) ??
+        contextText(data.change_rationale) ??
+        contextText(data.revision_rationale) ??
+        (contextVerified ? contextText(context.change_reason) : undefined);
+      const counter =
+        contextText(data.counter_evidence) ??
+        contextText(data.countercase) ??
+        (contextVerified ? contextText(context.counter_evidence) : undefined);
+      const missingContext = contextVerified
+        ? "未提供"
+        : "未提供已核验的同版本复核上下文";
+      body = (
+        <section>
+          <h4>E1 后继研究已重算，待复核</h4>
+          {[
+            ["bear_value", "压力情景 Bear"],
+            ["base_value", "中性情景 Base"],
+            ["bull_value", "修复情景 Bull"],
+          ].map(([field, label]) => (
+            <div key={field}>
+              <p>
+                {label} 条件估值：
+                {(typeof before[field] === "number" &&
+                  Number.isFinite(before[field])) ||
+                (typeof before[field] === "string" &&
+                  before[field].trim() &&
+                  Number.isFinite(Number(before[field])))
+                  ? formatUnitPrice(before[field])
+                  : "未提供"}{" "}
+                →{" "}
+                {(typeof after[field] === "number" &&
+                  Number.isFinite(after[field])) ||
+                (typeof after[field] === "string" &&
+                  after[field].trim() &&
+                  Number.isFinite(Number(after[field])))
+                  ? formatUnitPrice(after[field])
+                  : "未提供"}{" "}
+                元/股
+              </p>
+              <details>
+                <summary>{label} 精确值</summary>
+                <p>
+                  {textValue(before[field])} → {textValue(after[field])} 元/股
+                </p>
+              </details>
+            </div>
+          ))}
+          <p>变更理由：{reason ?? missingContext}</p>
+          <p>反证：{counter ?? missingContext}</p>
+          {!contextVerified && (!reason || !counter) && (
+            <p>
+              理由或反证未核验：
+              {contextText(context.reason) ?? "未提供已核验上下文"}
+              ；不从数值变化推断原因。
+            </p>
+          )}
+          <p>
+            前驱指纹{" "}
+            <code>{textValue(data.predecessor_input_fingerprint)}</code>
+          </p>
+          <p>
+            后继指纹 <code>{textValue(data.successor_input_fingerprint)}</code>
+          </p>
+        </section>
+      );
+      break;
+    }
     case "RECALCULATE_MAIN":
       body = (
         <MainValuationRevalidationPanel value={data} symbol={task.symbol} />
@@ -750,9 +1054,13 @@ export function TaskRunFeedback({ task }: { task: ValueWorkbenchTask }) {
 export function TransparentTaskControls({
   symbol,
   onTerminal,
+  initialOperation = "VALUE_RESEARCH_REFRESH",
+  initialTaskId,
 }: {
   symbol: string;
   onTerminal?: () => void;
+  initialOperation?: string;
+  initialTaskId?: string;
 }) {
   const [task, setTask] = useState<ValueWorkbenchTask>();
   const [items, setItems] = useState<ValueWorkbenchTask[]>([]);
@@ -765,9 +1073,7 @@ export function TransparentTaskControls({
   const [network, setNetwork] = useState(false);
   const [limit, setLimit] = useState(30);
   const [prepared, setPrepared] = useState<PreparedWorkbenchOperation[]>([]);
-  const [selectedOperation, setSelectedOperation] = useState(
-    "VALUE_RESEARCH_REFRESH",
-  );
+  const [selectedOperation, setSelectedOperation] = useState(initialOperation);
   const [scenario, setScenario] = useState("bear");
   const [parameter, setParameter] = useState("cost_of_equity");
   const [period, setPeriod] = useState("annual");
@@ -800,6 +1106,15 @@ export function TransparentTaskControls({
     startReason = cause instanceof Error ? cause.message : "输入尚未齐备";
   }
 
+  const [listPage, setListPage] = useState<{
+    symbol: string;
+    total: number;
+    nextOffset: number;
+    hasMore: boolean;
+  }>();
+  const listSymbol = useRef(symbol);
+  listSymbol.current = symbol;
+  const [initialReadAttempt, setInitialReadAttempt] = useState(0);
   const selectedId = useRef<string>();
   const lock = useRef(false),
     mounted = useRef(true);
@@ -809,6 +1124,46 @@ export function TransparentTaskControls({
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!initialTaskId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    selectedId.current = initialTaskId;
+    setTask(undefined);
+    setHistory([]);
+    setError(undefined);
+    setBusy(true);
+    lock.current = true;
+    readWorkbenchTask(initialTaskId, controller.signal)
+      .then((value) => {
+        if (cancelled) return;
+        if (
+          !validWorkbenchTask(value, symbol) ||
+          value.task_id !== initialTaskId
+        )
+          throw new Error("TASK_BINDING_INVALID");
+        setTask(value);
+        setFollowing(true);
+        if (!active(value)) onTerminal?.();
+      })
+      .catch((cause) => {
+        if (!cancelled) {
+          setError(taskFailure(cause));
+          setFollowing(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          lock.current = false;
+          setBusy(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      lock.current = false;
+    };
+  }, [symbol, initialTaskId, initialReadAttempt]);
   useEffect(() => {
     if (!task || !active(task) || !following || busy) return;
     return watchWorkbenchTask(
@@ -835,6 +1190,7 @@ export function TransparentTaskControls({
   type Control =
     | "prepare"
     | "list"
+    | "more"
     | "history"
     | "refresh"
     | "cancel"
@@ -847,7 +1203,19 @@ export function TransparentTaskControls({
       (operation === "start" && (!!startReason || active(task)))
     )
       return;
-    if (!["prepare", "list", "start"].includes(operation) && !task) return;
+    if (!["prepare", "list", "more", "start"].includes(operation) && !task)
+      return;
+    if (
+      operation === "more" &&
+      (listPage?.symbol !== symbol || !listPage.hasMore)
+    )
+      return;
+    if (
+      ["retry", "resume"].includes(operation) &&
+      task?.operation === "LONG_TERM_PUBLIC_UPDATE" &&
+      !network
+    )
+      return;
     if (operation === "cancel" && !active(task)) return;
     if (operation === "resume" && !task?.resume_required) return;
     if (
@@ -864,6 +1232,7 @@ export function TransparentTaskControls({
     try {
       if (operation === "prepare") {
         setPrepared([]);
+        setNetwork(false);
         const result = await api.valueWorkbenchTaskInputs(symbol);
         if (
           result.symbol !== symbol ||
@@ -876,6 +1245,9 @@ export function TransparentTaskControls({
         if (mounted.current) {
           setPrepared(result.operations);
           if (
+            !["LONG_TERM_PUBLIC_UPDATE", "RECOMPILE_REGISTERED_E1"].includes(
+              selectedOperation,
+            ) &&
             !result.operations.some(
               (row) => row.operation === selectedOperation,
             )
@@ -892,17 +1264,50 @@ export function TransparentTaskControls({
         }
         return;
       }
-      if (operation === "list") {
-        setItems([]);
-        const result = await api.valueWorkbenchTasks(symbol);
+      if (operation === "list" || operation === "more") {
+        const offset = operation === "more" ? listPage!.nextOffset : 0;
+        const pageLimit = 20;
+        const result = await api.valueWorkbenchTasks(symbol, undefined, {
+          offset,
+          limit: pageLimit,
+        });
+        if (!mounted.current || listSymbol.current !== symbol) return;
         if (
           result.action !== "no_order" ||
           result.formal_eligibility !== false ||
           result.symbol !== symbol ||
-          !Array.isArray(result.items)
+          !Array.isArray(result.items) ||
+          !Number.isInteger(result.total) ||
+          result.total < 0 ||
+          result.offset !== offset ||
+          result.limit !== pageLimit ||
+          result.items.length > pageLimit ||
+          typeof result.has_more !== "boolean" ||
+          result.has_more !== offset + result.items.length < result.total ||
+          (result.has_more && result.items.length === 0) ||
+          (result.items.length > 0 &&
+            offset + result.items.length > result.total)
         )
-          throw new Error("HISTORY_BINDING_INVALID");
-        if (mounted.current) setItems(result.items);
+          throw new Error("TASK_PAGE_INVALID");
+        setItems((previous) => {
+          const combined =
+            operation === "more"
+              ? [...previous, ...result.items]
+              : result.items;
+          const seen = new Set<string>();
+          return combined.filter((row) => {
+            if (!row?.task_id) return true;
+            if (seen.has(row.task_id)) return false;
+            seen.add(row.task_id);
+            return true;
+          });
+        });
+        setListPage({
+          symbol,
+          total: result.total,
+          nextOffset: offset + result.items.length,
+          hasMore: result.has_more,
+        });
         return;
       }
       if (operation === "history") {
@@ -935,7 +1340,7 @@ export function TransparentTaskControls({
         operation === "start"
           ? await api.createValueWorkbenchTask(createRequest())
           : operation === "refresh"
-            ? await api.valueWorkbenchTask(task!.task_id)
+            ? await readWorkbenchTask(task!.task_id)
             : await api.controlValueWorkbenchTask(
                 task!.task_id,
                 operation as "cancel" | "retry" | "resume",
@@ -951,12 +1356,19 @@ export function TransparentTaskControls({
       if (!mounted.current) return;
       selectedId.current = value.task_id;
       setTask(value);
+      if (value.operation === "LONG_TERM_PUBLIC_UPDATE") setNetwork(false);
       setHistory([]);
       setFollowing(true);
       if (!active(value)) onTerminal?.();
     } catch (cause) {
       if (operation === "refresh") setFollowing(false);
-      if (mounted.current) setError(taskFailure(cause));
+      if (mounted.current && listSymbol.current === symbol)
+        setError(
+          ["list", "more"].includes(operation)
+            ? "任务列表读取失败，已加载内容保留，可手动重试。 " +
+                taskFailure(cause)
+            : taskFailure(cause),
+        );
     } finally {
       lock.current = false;
       if (mounted.current) setBusy(false);
@@ -965,6 +1377,17 @@ export function TransparentTaskControls({
   return (
     <section aria-label="原生价值研究任务">
       <h2>任务操作与真实进度</h2>
+      {initialTaskId && !task && (
+        <p>
+          本次关联任务：{initialTaskId}
+          <Button
+            disabled={busy}
+            onClick={() => setInitialReadAttempt((value) => value + 1)}
+          >
+            重新读取本次任务
+          </Button>
+        </p>
+      )}
       <p>
         这里执行原生公开数据任务，不调用LLM、不批准投资。浏览器只读取实际任务记录；关页不等于取消后台任务。
       </p>
@@ -979,7 +1402,10 @@ export function TransparentTaskControls({
           选择操作
           <select
             value={selectedOperation}
-            onChange={(event) => setSelectedOperation(event.target.value)}
+            onChange={(event) => {
+              setSelectedOperation(event.target.value);
+              setNetwork(false);
+            }}
           >
             {prepared.map((row) => (
               <option key={row.operation} value={row.operation}>
@@ -996,6 +1422,23 @@ export function TransparentTaskControls({
           message="该操作的原生输入尚不可用"
           description={selected.reason || "服务端未提供所需绑定"}
         />
+      )}
+      {(selectedOperation === "LONG_TERM_PUBLIC_UPDATE" ||
+        task?.operation === "LONG_TERM_PUBLIC_UPDATE") && (
+        <section>
+          <p>
+            扫描窗口：{textValue(selected?.prepared_payload?.scan_from)} 至{" "}
+            {textValue(selected?.prepared_payload?.scan_to)}
+          </p>
+          <label>
+            <input
+              type="checkbox"
+              checked={network}
+              onChange={(event) => setNetwork(event.target.checked)}
+            />
+            明确允许本次联网更新本公司公共公告（零LLM，不自动E1/G3）
+          </label>
+        </section>
       )}
       {["FRESH_PUBLIC_SCAN", "VALUE_RESEARCH_REFRESH"].includes(
         selectedOperation,
@@ -1150,6 +1593,7 @@ export function TransparentTaskControls({
           disabled={
             busy ||
             !task ||
+            (task.operation === "LONG_TERM_PUBLIC_UPDATE" && !network) ||
             task.retry_allowed !== true ||
             !["FAILED", "BLOCKED", "CANCELLED"].includes(task.status) ||
             !!task.resume_required
@@ -1159,7 +1603,11 @@ export function TransparentTaskControls({
           重试所选任务
         </Button>
         <Button
-          disabled={busy || !task?.resume_required}
+          disabled={
+            busy ||
+            !task?.resume_required ||
+            (task?.operation === "LONG_TERM_PUBLIC_UPDATE" && !network)
+          }
           onClick={() => perform("resume")}
         >
           恢复所选任务
@@ -1177,8 +1625,19 @@ export function TransparentTaskControls({
       <p>
         每3秒仅读取所选运行中任务，不重叠请求；终态、失败、切换公司或离页即停止。重试产生新的尝试/子任务，恢复沿原任务，均不冒充先前成功。
       </p>
+      {listPage?.symbol === symbol && (
+        <p>
+          已加载任务 {items.length} 条；服务端总数 {listPage.total}{" "}
+          条。列表可能随新任务变化，重新读取任务列表可刷新。
+        </p>
+      )}
+      {listPage?.symbol === symbol && listPage.hasMore && (
+        <Button disabled={busy} onClick={() => perform("more")}>
+          查看更多任务
+        </Button>
+      )}
       <ul>
-        {items.map((row, index) => (
+        {(listPage?.symbol === symbol ? items : []).map((row, index) => (
           <li key={index}>
             {validWorkbenchTask(row, symbol) ? (
               <Button
@@ -1186,6 +1645,7 @@ export function TransparentTaskControls({
                 onClick={() => {
                   selectedId.current = row.task_id;
                   setTask(row);
+                  setNetwork(false);
                   setHistory([]);
                   setFollowing(true);
                   setError(undefined);

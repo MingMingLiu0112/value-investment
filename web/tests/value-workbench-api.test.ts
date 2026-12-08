@@ -32,7 +32,7 @@ it("keeps public workbench/companies/prepare reads public and task list/id/histo
     "/api/v1/value-workbench?symbol=TEST%2FONLY",
     "/api/v1/value-workbench/companies",
     "/api/v1/value-workbench/task-inputs?symbol=TEST%2FONLY",
-    "/api/v1/value-workbench/tasks?symbol=TEST%2FONLY",
+    "/api/v1/value-workbench/tasks?symbol=TEST%2FONLY&offset=0&limit=20",
     "/api/v1/value-workbench/tasks/TEST%2FID",
     "/api/v1/value-workbench/tasks/TEST%2FID/history",
   ]);
@@ -107,4 +107,40 @@ it("does not require an account for public reads and refuses a locked task read 
     status: 401,
   });
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("passes real page coordinates and cancellation signal through authorized task reads", async () => {
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          symbol: "000568",
+          items: [],
+          total: 25,
+          has_more: false,
+          offset: 20,
+          limit: 20,
+          action: "no_order",
+          formal_eligibility: false,
+        }),
+        { status: 200 },
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const { api } = await import("../src/services/api");
+  const controller = new AbortController();
+  const page = await api.valueWorkbenchTasks("000568", controller.signal, {
+    offset: 20,
+    limit: 20,
+  });
+  expect(fetcher).toHaveBeenCalledWith(
+    "/api/v1/value-workbench/tasks?symbol=000568&offset=20&limit=20",
+    expect.objectContaining({ signal: controller.signal }),
+  );
+  expect(page).toMatchObject({
+    total: 25,
+    has_more: false,
+    offset: 20,
+    limit: 20,
+  });
 });

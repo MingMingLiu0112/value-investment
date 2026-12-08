@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -54,10 +54,11 @@ vi.mock("../src/services/api", async (original) => {
     },
   };
 });
-import { ApiError } from "../src/services/api";
+import { api, ApiError } from "../src/services/api";
 import {
   TransparentTaskControls,
   watchWorkbenchTask,
+  readWorkbenchTask,
   preparedTaskPayload,
   TaskRunFeedback,
 } from "../src/components/TransparentTaskControls";
@@ -156,6 +157,10 @@ function authorize() {
 }
 async function select(status = "FAILED", resume_required = false) {
   calls.list.mockResolvedValue({
+    total: 1,
+    has_more: false,
+    offset: 0,
+    limit: 20,
     symbol: "000568",
     action: "no_order",
     formal_eligibility: false,
@@ -229,7 +234,7 @@ it("reads history and existing task, retries to a new child and cancels through 
   await select();
   calls.read.mockResolvedValue(task({ status: "FAILED" }));
   await click("刷新所选任务");
-  expect(calls.read).toHaveBeenCalledWith(ID);
+  expect(calls.read).toHaveBeenCalledWith(ID, undefined);
   calls.history.mockResolvedValue({
     task_id: ID,
     action: "no_order",
@@ -562,4 +567,369 @@ it("defaults to bounded automatic refresh when the backend advertises it", async
       operating_budget: 0,
     },
   });
+});
+
+const publicPayload = {
+  network_authorized: false,
+  scan_from: "2026-12-01",
+  scan_to: "2026-12-06",
+  previous_update_binding: null,
+};
+const publicRow: PreparedWorkbenchOperation = {
+  ...preparedRows()[0],
+  module_id: "A",
+  operation: "LONG_TERM_PUBLIC_UPDATE",
+  prepared_payload: publicPayload,
+  network_authorization_required: true,
+};
+const publicOptions = {
+  network: true,
+  limit: 30,
+  scenario: "bear",
+  field: "",
+  value: "",
+  rationale: "",
+  opinion: "",
+};
+it("public updates require explicit authorization and preserve the exact server window and pathsha", () => {
+  expect(() =>
+    preparedTaskPayload(publicRow, { ...publicOptions, network: false }),
+  ).toThrow("明确允许");
+  expect(preparedTaskPayload(publicRow, publicOptions)).toEqual({
+    ...publicPayload,
+    network_authorized: true,
+  });
+  const bound = {
+    ...publicRow,
+    prepared_payload: { ...publicPayload, previous_update_binding: binding },
+  };
+  expect(
+    preparedTaskPayload(bound, publicOptions).previous_update_binding,
+  ).toEqual(binding);
+  expect(publicRow.prepared_payload).toEqual(publicPayload);
+  for (const patch of [
+    { scan_from: "2026-12-07" },
+    { scan_from: "2026-02-30" },
+    { previous_update_binding: undefined },
+    { previous_update_binding: { path: "x", sha256: "bad" } },
+    { network_authorized: true },
+  ])
+    expect(() =>
+      preparedTaskPayload(
+        { ...publicRow, prepared_payload: { ...publicPayload, ...patch } },
+        publicOptions,
+      ),
+    ).toThrow("绑定");
+  expect(() =>
+    preparedTaskPayload({ ...publicRow, module_id: "B" }, publicOptions),
+  ).toThrow("绑定");
+});
+it("starts module A public update only after checking authorization, without another operation or LLM payload", async () => {
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialOperation: "LONG_TERM_PUBLIC_UPDATE",
+  });
+  calls.prepare.mockResolvedValue({
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    tasks_started: 0,
+    operations: [publicRow],
+  });
+  calls.start.mockResolvedValue(task({ operation: "LONG_TERM_PUBLIC_UPDATE" }));
+  await click("读取可执行操作与绑定");
+  expect(button("执行所选操作").props.disabled).toBe(true);
+  await button("执行所选操作").props.onClick();
+  expect(calls.start).not.toHaveBeenCalled();
+  authorize();
+  await click("执行所选操作");
+  expect(calls.start).toHaveBeenCalledTimes(1);
+  expect(calls.start.mock.calls[0][0]).toMatchObject({
+    module_id: "A",
+    operation: "LONG_TERM_PUBLIC_UPDATE",
+    symbol: "000568",
+    payload: { ...publicPayload, network_authorized: true },
+  });
+  expect(calls.start.mock.calls[0][0].payload).toEqual({
+    ...publicPayload,
+    network_authorized: true,
+  });
+});
+it("does not substitute an unavailable public update with another prepared operation", async () => {
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialOperation: "LONG_TERM_PUBLIC_UPDATE",
+  });
+  await click("读取可执行操作与绑定");
+  expect(button("执行所选操作").props.disabled).toBe(true);
+  expect(calls.start).not.toHaveBeenCalled();
+});
+
+it("requires fresh explicit public authorization before retrying a failed history task", async () => {
+  calls.list.mockResolvedValue({
+    total: 1,
+    has_more: false,
+    offset: 0,
+    limit: 20,
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    items: [
+      task({
+        operation: "LONG_TERM_PUBLIC_UPDATE",
+        status: "FAILED",
+        retry_allowed: true,
+      }),
+    ],
+  });
+  await click("读取任务列表");
+  nodes(render())
+    .find(
+      (n) =>
+        typeof n.props.onClick === "function" &&
+        Array.isArray(n.props.children) &&
+        n.props.children.includes(ID),
+    )
+    .props.onClick();
+  expect(button("重试所选任务").props.disabled).toBe(true);
+  await button("重试所选任务").props.onClick();
+  expect(calls.control).not.toHaveBeenCalled();
+  authorize();
+  calls.control.mockResolvedValue(
+    task({ operation: "LONG_TERM_PUBLIC_UPDATE", task_id: CHILD }),
+  );
+  await click("重试所选任务");
+  expect(calls.control).toHaveBeenCalledWith(ID, "retry");
+});
+
+it("preserves catalog_binding and all prepared public payload fields without mutation", () => {
+  const payload = {
+    ...publicPayload,
+    previous_update_binding: binding,
+    catalog_binding: { path: "TEST_ONLY_CATALOG.json", sha256: "d".repeat(64) },
+  };
+  const before = JSON.stringify(payload);
+  const result = preparedTaskPayload(
+    { ...publicRow, prepared_payload: payload },
+    publicOptions,
+  );
+  expect(result).toEqual({ ...payload, network_authorized: true });
+  expect(result.catalog_binding).toBe(payload.catalog_binding);
+  expect(JSON.stringify(payload)).toBe(before);
+});
+
+function pageTasks(start: number, count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    task({ task_id: "rt-" + (start + i).toString(16).padStart(32, "0") }),
+  );
+}
+function taskPage(offset: number, count: number, total: number) {
+  return {
+    symbol: "000568",
+    action: "no_order",
+    formal_eligibility: false,
+    items: pageTasks(offset + 1, count),
+    offset,
+    limit: 20,
+    total,
+    has_more: offset + count < total,
+  };
+}
+function selectedTaskButtons() {
+  return nodes(render()).filter(
+    (n) =>
+      typeof n.props.onClick === "function" &&
+      Array.isArray(n.props.children) &&
+      n.props.children[0] === "选择任务 ",
+  );
+}
+it("loads real pages beyond twenty and hides more only at the server end", async () => {
+  calls.list
+    .mockResolvedValueOnce(taskPage(0, 20, 25))
+    .mockResolvedValueOnce(taskPage(20, 5, 25));
+  await click("读取任务列表");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 0,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(20);
+  await click("查看更多任务");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 20,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(25);
+  expect(nodes(render()).some((n) => n.props.children === "查看更多任务")).toBe(
+    false,
+  );
+  selectedTaskButtons()[24].props.onClick();
+  expect(JSON.stringify(render())).toContain(pageTasks(25, 1)[0].task_id);
+  calls.list.mockResolvedValueOnce(taskPage(0, 1, 1));
+  await click("读取任务列表");
+  expect(selectedTaskButtons()).toHaveLength(1);
+});
+it("keeps loaded pages and cursor on failure and deduplicates shifted pages", async () => {
+  calls.list
+    .mockResolvedValueOnce(taskPage(0, 20, 25))
+    .mockRejectedValueOnce(new Error("offline"));
+  await click("读取任务列表");
+  await click("查看更多任务");
+  expect(selectedTaskButtons()).toHaveLength(20);
+  expect(JSON.stringify(render())).toContain("已加载内容保留");
+  calls.list.mockResolvedValueOnce({
+    ...taskPage(20, 5, 25),
+    items: pageTasks(20, 5),
+  });
+  await click("查看更多任务");
+  expect(calls.list).toHaveBeenLastCalledWith("000568", undefined, {
+    offset: 20,
+    limit: 20,
+  });
+  expect(selectedTaskButtons()).toHaveLength(24);
+});
+it("rejects malformed pagination without replacing loaded tasks", async () => {
+  calls.list.mockResolvedValueOnce(taskPage(0, 20, 25));
+  await click("读取任务列表");
+  for (const patch of [
+    { offset: 0 },
+    { total: -1 },
+    { has_more: "yes" },
+    { limit: 100 },
+    { items: [], has_more: true },
+    { symbol: "600887" },
+  ]) {
+    calls.list.mockResolvedValueOnce({ ...taskPage(20, 5, 25), ...patch });
+    await click("查看更多任务");
+    expect(selectedTaskButtons()).toHaveLength(20);
+  }
+});
+it("does not overlap more requests or accept stale pages after changing company", async () => {
+  calls.list.mockResolvedValueOnce(taskPage(0, 20, 25));
+  await click("读取任务列表");
+  let resolve!: (value: any) => void;
+  calls.list.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  const pending = button("查看更多任务").props.onClick();
+  await button("查看更多任务").props.onClick();
+  expect(calls.list).toHaveBeenCalledTimes(2);
+  hooks.cursor = 0;
+  const other = TransparentTaskControls({ symbol: "600887" });
+  expect(nodes(other).some((n) => n.props.children === "查看更多任务")).toBe(
+    false,
+  );
+  resolve(taskPage(20, 5, 25));
+  await pending;
+  expect(selectedTaskButtons()).toHaveLength(20);
+});
+
+it("reads an initial task by ID and reuses existing polling without creating another task", async () => {
+  vi.mocked(useEffect).mockClear();
+  calls.read.mockResolvedValue(task({ operation: "RECOMPILE_REGISTERED_E1" }));
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: ID });
+  const effect = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(ID))![0];
+  const cleanup = effect();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(calls.read).toHaveBeenCalledWith(ID, expect.any(AbortSignal));
+  expect(calls.start).not.toHaveBeenCalled();
+  expect(JSON.stringify(render())).toContain(ID);
+  expect(button("取消所选任务").props.disabled).toBe(false);
+  if (typeof cleanup === "function") cleanup();
+});
+it("rejects an initial task from another issuer and ignores a load after cleanup", async () => {
+  vi.mocked(useEffect).mockClear();
+  calls.read.mockResolvedValue(task({ symbol: "600887" }));
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: ID });
+  vi.mocked(useEffect).mock.calls.find(([, deps]) => deps?.includes(ID))![0]();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(button("取消所选任务").props.disabled).toBe(true);
+  vi.mocked(useEffect).mockClear();
+  let resolve!: (v: any) => void;
+  calls.read.mockReturnValue(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
+  hooks.cursor = 0;
+  TransparentTaskControls({ symbol: "000568", initialTaskId: CHILD });
+  const cleanup = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(CHILD))![0]();
+  if (typeof cleanup === "function") cleanup();
+  resolve(task({ task_id: CHILD }));
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  expect(button("取消所选任务").props.disabled).toBe(true);
+});
+
+it("loads an existing completed E1 into the shared result view without starting or polling a new task", async () => {
+  vi.mocked(useEffect).mockClear();
+  const completed = task({
+    status: "SUCCESS",
+    operation: "RECOMPILE_REGISTERED_E1",
+    currently_consumable: true,
+    current_validation: "VERIFIED",
+  });
+  calls.read.mockResolvedValue(completed);
+  const terminal = vi.fn();
+  hooks.cursor = 0;
+  TransparentTaskControls({
+    symbol: "000568",
+    initialTaskId: ID,
+    onTerminal: terminal,
+  });
+  const cleanup = vi
+    .mocked(useEffect)
+    .mock.calls.find(([, deps]) => deps?.includes(ID))![0]();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  const tree = render();
+  expect(calls.read).toHaveBeenCalledTimes(1);
+  expect(nodes(tree).some((n) => n.props.task === completed)).toBe(true);
+  expect(terminal).toHaveBeenCalledTimes(1);
+  expect(button("取消所选任务").props.disabled).toBe(true);
+  expect(calls.start).not.toHaveBeenCalled();
+  expect(calls.control).not.toHaveBeenCalled();
+  if (typeof cleanup === "function") cleanup();
+});
+
+it("retries only state-publication reads without restarting a task", async () => {
+  vi.useFakeTimers();
+  const read = vi
+    .spyOn(api, "valueWorkbenchTask")
+    .mockRejectedValueOnce(
+      new ApiError(422, "UNASSESSABLE", "TASK_STATE_READ_LOCK_BUSY"),
+    )
+    .mockResolvedValueOnce({ task_id: ID } as any);
+  try {
+    const pending = readWorkbenchTask(ID);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await pending).toEqual({ task_id: ID });
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    vi.useRealTimers();
+  }
+});
+it("does not hide true orphan-state recovery errors", async () => {
+  const read = vi
+    .spyOn(api, "valueWorkbenchTask")
+    .mockRejectedValue(
+      new ApiError(422, "UNASSESSABLE", "EXPLICIT_RESUME_REQUIRED"),
+    );
+  try {
+    await expect(readWorkbenchTask(ID)).rejects.toThrow(
+      "EXPLICIT_RESUME_REQUIRED",
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    read.mockRestore();
+  }
 });

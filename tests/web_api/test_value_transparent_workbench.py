@@ -54,7 +54,11 @@ def case(tmp_path, monkeypatch):
         def resume(self, task_id): return self._result('resume', task_id=task_id)
     monkeypatch.setattr(routes, '_task_service', lambda project: TestOnlyTasks())
     monkeypatch.setattr(routes, '_task_read', lambda service, task_id: service.read(task_id))
-    monkeypatch.setattr(routes, '_task_list', lambda service, symbol: service.list_for_symbol(symbol))
+    def listing(service, symbol, *, offset=0, limit=20):
+        items = service.list_for_symbol(symbol)
+        return dict(items=items[offset:offset + limit], total=len(items),
+                    has_more=offset + limit < len(items), offset=offset, limit=limit)
+    monkeypatch.setattr(routes, '_task_list', listing)
     monkeypatch.setattr(routes, '_task_history', lambda service, task_id: service.history(task_id))
     api = FastAPI()
     session = LocalOperatorSession(bootstrap_secret='TEST_ONLY-secret')
@@ -67,6 +71,232 @@ def case(tmp_path, monkeypatch):
 def snapshot(root):
     return {str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns)
             for p in root.rglob('*') if p.is_file()}
+
+
+def e1_context_case(case, monkeypatch, *, damage=None, operation='RECOMPILE_REGISTERED_E1', consumable=True):
+    client, session, data, root = case
+    task_id = 'rt-' + 'e' * 32
+    def put(name, value):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(value, ensure_ascii=False).encode('utf-8')
+        path.write_bytes(raw)
+        return dict(path=name, sha256=sha256(raw).hexdigest())
+    assumptions = dict(schema_version='first-research-assumptions-v1', symbol='000568', action='no_order',
+                       choice=dict(rationale='TEST_ONLY actual successor reason', countercase='TEST_ONLY adverse case'))
+    spec = dict(schema_version='first-research-input-spec-v1', symbol='000568', action='no_order')
+    receipt = dict(schema_version='first-research-input-receipt-v1', symbol='000568',
+                   action='no_order', status='FIRST_INPUT_COMPILED')
+    if damage == 'wrong_company': assumptions['symbol'] = '600887'
+    if damage == 'spec_company': spec['symbol'] = '600887'
+    if damage == 'receipt_company': receipt['symbol'] = '600887'
+    if damage == 'action': assumptions['action'] = 'approve'
+    if damage == 'assumption_schema': assumptions['schema_version'] = 'unknown'
+    if damage == 'spec_schema': spec['schema_version'] = 'unknown'
+    if damage == 'receipt_status': receipt['status'] = 'DRAFT'
+    if damage == 'missing_choice': assumptions['choice'].pop('countercase')
+    ref = put('outside.json' if damage == 'outside_runtime' else 'runtime/e1/assumptions.json', assumptions)
+    spec['assumption_binding'] = ref
+    spec_ref = put('runtime/e1/spec.json', spec)
+    receipt['spec_binding'] = spec_ref
+    receipt_ref = put('runtime/e1/receipt.json', receipt)
+    update = dict(schema_version='first-research-input-update-v1', symbol='000568', action='no_order',
+        status='SUCCESSOR_CONDITIONAL_RESEARCH_PENDING_REVIEW', successor_binding=receipt_ref,
+        successor_input_fingerprint='TEST_ONLY-new-execution-not-old-update-fingerprint',
+        successor_valuation=dict(symbol='000568', evidence_refs=[dict(id='assumptions', **ref)]))
+    if damage in {'v2_native', 'direct_native', 'v1_native', 'v2_missing'}:
+        update['schema_version'] = {'v2_native': 'first-research-input-update-v2',
+            'v2_missing': 'first-research-input-update-v2',
+            'direct_native': 'direct-owner-cash-update-v1',
+            'v1_native': 'first-research-input-update-v1'}[damage]
+        if damage != 'v2_missing':
+            update.update(change_rationale='native reason preserved', countercase='native countercase preserved')
+        # Would fail if the supplement tried to follow this irrelevant source.
+        update['successor_binding'] = dict(path='runtime/missing.json', sha256='0' * 64)
+    if damage == 'valuation_ref': update['successor_valuation']['evidence_refs'][0]['sha256'] = '0' * 64
+    if damage in {'hash', 'spec_hash', 'receipt_hash'}:
+        altered = {'hash': ref, 'spec_hash': spec_ref, 'receipt_hash': receipt_ref}[damage]
+        (root / altered['path']).write_text('{}', encoding='utf-8')
+    sealed = dict(operation=operation, result=update, action='no_order', approval_changed=False,
+                  formal_eligibility=False, new_llm_calls=0)
+    view = dict(operation=operation, symbol='000568', currently_consumable=consumable,
+                result=sealed, status='SUCCESS', action='no_order', formal_eligibility=False)
+    head = dict(path='runtime/test-head.json', sha256='a' * 64)
+    task_directory = root / 'runtime' / 'TEST_ONLY_TASK'
+    task_directory.mkdir(parents=True, exist_ok=True)
+    (task_directory / 'state.lock').write_bytes(b'\0')
+    service = SimpleNamespace(root=root,
+        _directory=lambda task_id: task_directory,
+        _load=lambda *args, **kwargs: (dict(symbol='000568', operation=operation), {}, head),
+        _view=lambda *args: deepcopy(view))
+    monkeypatch.setattr(routes, '_task_service', lambda project: service)
+    monkeypatch.setattr(routes, '_task_read', data.actual_task_read)
+    unlock(client, session)
+    return task_id, sealed, [receipt_ref, spec_ref, ref]
+
+
+def test_e1_context_api_verified_from_actual_successor_without_changing_sealed_result(case, monkeypatch):
+    client, _, _, root = case
+    task_id, sealed, refs = e1_context_case(case, monkeypatch)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    context = value['e1_review_context']
+    assert context['status'] == 'VERIFIED'
+    assert context['change_reason'] == 'TEST_ONLY actual successor reason'
+    assert context['counter_evidence'] == 'TEST_ONLY adverse case'
+    assert [{k: ref[k] for k in ('path', 'sha256')} for ref in context['source_bindings']] == refs
+    assert value['result'] == sealed and 'change_rationale' not in value['result']['result']
+    assert context['approval_changed'] is False and context['action'] == 'no_order'
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('damage,reason', [
+    ('wrong_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('spec_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('receipt_company', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('action', 'E1_SOURCE_SYMBOL_OR_ACTION_MISMATCH'),
+    ('hash', 'E1_SOURCE_HASH_MISMATCH'), ('spec_hash', 'E1_SOURCE_HASH_MISMATCH'),
+    ('receipt_hash', 'E1_SOURCE_HASH_MISMATCH'),
+    ('valuation_ref', 'E1_ASSUMPTIONS_NOT_IN_SUCCESSOR_VALUATION'),
+    ('assumption_schema', 'E1_ASSUMPTIONS_SCHEMA_INVALID'),
+    ('spec_schema', 'E1_SPEC_SCHEMA_INVALID'),
+    ('receipt_status', 'E1_RECEIPT_SCHEMA_OR_STATUS_INVALID'),
+    ('missing_choice', 'E1_CHOICE_REASON_OR_COUNTERCASE_MISSING'),
+    ('outside_runtime', 'E1 context source'),
+])
+def test_e1_context_api_rejects_bad_source_without_hiding_sealed_result(case, monkeypatch, damage, reason):
+    client, _, _, root = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage=damage)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200, response.text
+    value = response.json()
+    assert value['result'] == sealed and value['currently_consumable'] is True
+    context = value['e1_review_context']
+    assert context['status'] == 'UNASSESSABLE' and reason in context['reason']
+    assert 'change_reason' not in context and 'counter_evidence' not in context
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('operation,consumable', [('VERIFY_EVIDENCE', True), ('RECOMPILE_REGISTERED_E1', False)])
+def test_e1_context_not_added_to_unconsumable_or_other_operation(case, monkeypatch, operation, consumable):
+    client, _, _, _ = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage='hash', operation=operation, consumable=consumable)
+    value = client.get(routes.BASE + '/tasks/' + task_id).json()
+    assert 'e1_review_context' not in value and value['result'] == sealed
+
+
+@pytest.mark.parametrize('damage', ['v2_native', 'direct_native', 'v1_native', 'v2_missing'])
+def test_e1_context_only_supplements_v1_missing_native_explanation(case, monkeypatch, damage):
+    client, _, _, root = case
+    task_id, sealed, _ = e1_context_case(case, monkeypatch, damage=damage)
+    before = snapshot(root)
+    with client, no_io_effects():
+        response = client.get(routes.BASE + '/tasks/' + task_id)
+    assert response.status_code == 200
+    value = response.json()
+    assert 'e1_review_context' not in value
+    assert value['result'] == sealed and value['currently_consumable'] is True
+    assert snapshot(root) == before
+
+
+def paginated_store(case, monkeypatch, count=25, unrelated=101):
+    client, session, data, root = case
+    service = SimpleNamespace(root=root, base=root / 'runtime/tasks')
+    views, reads = {}, []
+    for number in range(count + unrelated):
+        task_id = 'rt-' + f'{number:032x}'
+        directory = service.base / task_id
+        (directory / 'versions').mkdir(parents=True)
+        symbol = '000568' if number < count else '600887'
+        raw = json.dumps(dict(task_id=task_id, symbol=symbol, action='no_order')).encode()
+        (directory / 'input.json').write_bytes(raw)
+        state = dict(task_id=task_id, input_sha256=sha256(raw).hexdigest(), action='no_order',
+                     updated_at='2026-01-01T00:00:00+00:00')
+        content = json.dumps(state).encode()
+        path = directory / 'versions/state.json'
+        path.write_bytes(content)
+        head = dict(path=path.relative_to(root).as_posix(), sha256=sha256(content).hexdigest())
+        (directory / 'current.json').write_text(json.dumps(head), encoding='utf-8')
+        views[task_id] = dict(state, symbol=symbol, record_binding=head)
+    def replay(service, task_id):
+        reads.append(task_id)
+        return deepcopy(views[task_id])
+    monkeypatch.setattr(routes, '_task_service', lambda project: service)
+    monkeypatch.setattr(routes, '_task_list', data.actual_task_list)
+    monkeypatch.setattr(routes, '_task_read', replay)
+    unlock(client, session)
+    return service, views, reads
+
+
+def test_task_pagination_default_next_and_empty_pages_only_replay_selected(case, monkeypatch):
+    client, _, _, root = case
+    _, views, reads = paginated_store(case, monkeypatch)
+    before = snapshot(root)
+    with client, no_io_effects():
+        first = client.get(routes.BASE + '/tasks?symbol=000568')
+        assert first.status_code == 200, first.text
+        body = first.json()
+        expected = ['rt-' + f'{n:032x}' for n in reversed(range(25))]
+        assert [row['task_id'] for row in body['items']] == expected[:20]
+        assert (body['total'], body['has_more'], body['offset'], body['limit']) == (25, True, 0, 20)
+        assert reads == expected[:20]
+        reads.clear()
+        second = client.get(routes.BASE + '/tasks?symbol=000568&offset=20&limit=20').json()
+        assert [row['task_id'] for row in second['items']] == expected[20:]
+        assert second['total'] == 25 and second['has_more'] is False
+        assert reads == expected[20:]
+        reads.clear()
+        last = client.get(routes.BASE + '/tasks?symbol=000568&offset=30&limit=10').json()
+        assert last['items'] == [] and last['total'] == 25 and not last['has_more']
+        assert reads == []
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize('query', ['offset=-1', 'offset=4097', 'limit=0', 'limit=101',
+    'limit=abc', 'offset=1.2', 'limit=20&limit=10', 'offset=0&offset=1', 'extra=1'])
+def test_task_pagination_rejects_invalid_queries_without_replay(case, monkeypatch, query):
+    client, _, _, _ = case
+    _, _, reads = paginated_store(case, monkeypatch, count=1, unrelated=0)
+    response = client.get(routes.BASE + '/tasks?symbol=000568&' + query)
+    assert response.status_code == 422
+    assert not reads
+
+
+def test_task_pagination_unselected_bad_head_is_not_silent_empty_success(case, monkeypatch):
+    client, _, _, _ = case
+    service, _, reads = paginated_store(case, monkeypatch, count=2, unrelated=0)
+    (service.base / ('rt-' + '0' * 32) / 'versions/state.json').write_text('{}', encoding='utf-8')
+    response = client.get(routes.BASE + '/tasks?symbol=000568&limit=1')
+    assert response.status_code == 422
+    assert 'TASK_LIST_STATE_IDENTITY_MISMATCH' in response.text
+    assert not reads
+
+
+def test_task_pagination_detects_selected_head_change(case, monkeypatch):
+    client, _, _, _ = case
+    _, views, _ = paginated_store(case, monkeypatch, count=1, unrelated=0)
+    next(iter(views.values()))['record_binding']['sha256'] = '0' * 64
+    response = client.get(routes.BASE + '/tasks?symbol=000568')
+    assert response.status_code == 422 and 'TASK_CHANGED_DURING_PUBLIC_LIST' in response.text
+
+
+def test_task_pagination_empty_store_and_scan_bound(case, monkeypatch):
+    client, _, _, _ = case
+    service, _, reads = paginated_store(case, monkeypatch, count=0, unrelated=0)
+    body = client.get(routes.BASE + '/tasks?symbol=000568').json()
+    assert body['items'] == [] and body['total'] == 0 and not body['has_more']
+    service.base.mkdir(parents=True)
+    original = Path.iterdir
+    monkeypatch.setattr(Path, 'iterdir', lambda path: iter([service.base / 'other'] * 4097)
+                        if path == service.base else original(path))
+    response = client.get(routes.BASE + '/tasks?symbol=000568')
+    assert response.status_code == 422 and 'max_entries=4096' in response.text
+    assert not reads
 
 
 def test_public_read_no_account_no_auth_no_write_or_network(case):
@@ -304,6 +534,11 @@ def test_task_gets_only_read_and_history_no_restart_or_write(case):
                            '/tasks/history/rt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'):
                 response = client.get(routes.BASE + suffix)
                 assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+                if suffix == '/tasks?symbol=000568':
+                    body = response.json()
+                    assert len(body['items']) == 1 and body['symbol'] == '000568'
+                    assert body['offset'] == 0 and body['limit'] == 20
+                    assert body['total'] == 1 and body['has_more'] is False
     assert [call[0] for call in data.calls] == ['list', 'read', 'history', 'history']
     assert snapshot(root) == before
 
@@ -539,6 +774,11 @@ def test_prepared_recalculation_binding_change_is_rejected_at_post(case, monkeyp
 
 
 def test_actual_darwin_prepare_empty_root_disables_unregistered_operations(case, monkeypatch):
+    from datetime import datetime
+    from value_investment_agent.application.research import transparent_task_v1
+
+    when = datetime.fromisoformat('2026-11-20T15:05:00+08:00')
+    monkeypatch.setattr(transparent_task_v1.base, '_now', lambda value=None: when if value is None else value)
     client, _, data, root = case
     monkeypatch.setattr(routes, '_task_service', data.actual_service)
     before = snapshot(root)
@@ -625,6 +865,10 @@ def company_registries(root):
 def test_companies_union_registration_not_shortlist_or_research_success(case):
     client, _, data, root = case
     company_registries(root)
+    (root / 'config/current-first-research-inputs-v1.json').write_text(json.dumps({
+        'schema_version': 'current-first-research-inputs-v1', 'action': 'no_order',
+        'cases': {'600519': {'receipt': {'path': 'TEST_ONLY_NOT_READ'}}},
+    }), encoding='utf-8')
     before = snapshot(root)
     with client:
         with no_io_effects():
@@ -632,13 +876,41 @@ def test_companies_union_registration_not_shortlist_or_research_success(case):
     assert response.status_code == 200
     body = response.json()
     assert body['status'] == 'REGISTERED_ENTRIES'
-    assert [row['symbol'] for row in body['items']] == ['000001', '600001', '600002']
+    assert [row['symbol'] for row in body['items']] == ['000001', '600001', '600002', '600519']
     for row in body['items']:
         assert row['name'] is None and row['status'] == 'REGISTERED_NOT_YET_REVALIDATED'
         assert row['research_verified'] is False and row['current_candidate'] is None
         assert row['formal_eligibility'] is False and row['url'].endswith(row['symbol'])
-    assert len(body['items'][-1]['source_registries']) == 2
+    assert len(body['items'][2]['source_registries']) == 2
     assert data.reads == data.calls == [] and snapshot(root) == before
+
+
+def test_active_v3_source_appears_as_unverified_task_entry(case, monkeypatch):
+    client, _, _, root = case
+    company_registries(root)
+    monkeypatch.setattr(
+        'value_investment_agent.presentation.web_api.live_operating_research_routes.resolve_research_task_root',
+        lambda project: root,
+    )
+    spec = root / 'runtime/v3-600809/spec.json'
+    spec.parent.mkdir(parents=True)
+    spec.write_text(json.dumps(dict(symbol='600809', action='no_order', model_applicable=True)), encoding='utf-8')
+    digest = sha256(spec.read_bytes()).hexdigest()
+    registry = root / 'config/parent-cash-task-case-bindings-v1.json'
+    registry.write_text(json.dumps(dict(schema_version='parent-cash-task-case-bindings-v1',
+        active_spec_by_symbol={'600809': digest}, specs={digest: dict(symbol='600809',
+            spec_binding=dict(path='runtime/v3-600809/spec.json', sha256=digest))})), encoding='utf-8')
+    with no_io_effects():
+        body = routes._companies(root)
+    assert body['status'] == 'REGISTERED_ENTRIES'
+    row = next(row for row in body['items'] if row['symbol'] == '600809')
+    assert row['research_verified'] is False and row['formal_eligibility'] is False
+    spec.write_text('{}', encoding='utf-8')
+    with no_io_effects():
+        changed = routes._companies(root)
+    assert changed['status'] == 'PARTIAL'
+    assert all(row['symbol'] != '600809' for row in changed['items'])
+    assert any(source.get('reason') == 'COMPANY_TASK_SPEC_HASH_CHANGED' for source in changed['sources'])
 
 
 @pytest.mark.parametrize('damage', ['missing', 'corrupt', 'schema', 'action', 'symbol', 'duplicate'])
@@ -678,8 +950,12 @@ def test_actual_registered_company_entry_list_not_tied_to_current_shortlist():
     expected = set()
     for name, field in (
             ('config/current-research-drafts.json', 'pending_candidates'),
-            ('config/current-operating-research-sources-v1.json', 'cases')):
+            ('config/current-operating-research-sources-v1.json', 'cases'),
+            ('config/current-first-research-inputs-v1.json', 'cases')):
         expected.update(json.loads((root / name).read_bytes()).get(field, {}))
+    task_registry = root / 'config/parent-cash-task-case-bindings-v1.json'
+    if task_registry.exists():
+        expected.update(json.loads(task_registry.read_bytes()).get('active_spec_by_symbol', {}))
     with no_io_effects():
         body = routes._companies(root)
     assert body['status'] == 'REGISTERED_ENTRIES', body
@@ -692,7 +968,10 @@ def test_actual_registered_company_entry_list_not_tied_to_current_shortlist():
 def test_refresh_route_reuses_native_operation_contract(case, monkeypatch):
     from value_investment_agent.application.research import transparent_task_v1 as native
     client, session, data, root = case
-    assert routes.OPERATION_MODULES is native.OPERATION_MODULES
+    from value_investment_agent.application.research import long_term_public_task_v1 as extension
+    assert routes.OPERATION_MODULES is extension.OPERATION_MODULES
+    assert {k: routes.OPERATION_MODULES[k] for k in native.OPERATION_MODULES} == native.OPERATION_MODULES
+    assert set(routes.OPERATION_MODULES) - set(native.OPERATION_MODULES) == {'LONG_TERM_PUBLIC_UPDATE'}
     assert routes.OPERATION_MODULES['VALUE_RESEARCH_REFRESH']=='B'
     body=dict(module_id='B', operation='VALUE_RESEARCH_REFRESH',symbol='000568',
         request_key='TEST_ONLY_refresh_api',timeout_seconds=1800,
