@@ -12,6 +12,8 @@
 | Web 实机验收、旧任务解释、发布回退及模块透明度 | [`$vi-web-acceptance`](.agents/skills/vi-web-acceptance/SKILL.md) | G1/W1 |
 | 组合、风险、人工成交、分红现金及持有复核 | [`$vi-portfolio-risk`](.agents/skills/vi-portfolio-risk/SKILL.md) | S1–S4 |
 | 热点波段的独立验证、样本外与 Shadow | [`$vi-hotspot-validation`](.agents/skills/vi-hotspot-validation/SKILL.md) | HOTSPOT_SATELLITE |
+| 个股研究、四关解释、同行与行情入口 | [`$vi-research-workbench`](.agents/skills/vi-research-workbench/SKILL.md) | B/C/W1 |
+| 服务器运维、证据持久化与恢复验收（公开版） | [`$vi-server-operations`](.agents/skills/vi-server-operations/SKILL.md) | OPERATIONS |
 
 ## 更新规则
 
